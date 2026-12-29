@@ -1085,10 +1085,8 @@ table.data-table tbody tr:nth-child(even) { background: #f8fafc; }
 }
 
 .suggestions-box {
-  position: absolute;
-  top: calc(100% + 4px);
-  right: 0;
-  left: 0;
+  position: relative;
+  margin-top: 8px;
   z-index: 80;
   background: #fff;
   border: 1.5px solid var(--gold-500);
