@@ -1174,3 +1174,5 @@ table.data-table tbody tr:nth-child(even) { background: #f8fafc; }
   padding: 4px 0;
 }
 .ranking-details summary::-webkit-details-marker { display: none; }
+
+.home-credit .quote-line{font-size:1.05rem;font-weight:700;line-height:1.9;color:#0b1f3a;}
