@@ -92,7 +92,7 @@ function doGet(e) {
     }
 
     // Read records (optionally filtered by days back, default last 40 days)
-    const daysBack = Number((e && e.parameter && e.parameter.days) || 40);
+    const daysBack = Number((e && e.parameter && e.parameter.days) || 220);
     const cutoff = new Date();
     cutoff.setDate(cutoff.getDate() - daysBack);
     const cutoffStr = Utilities.formatDate(cutoff, 'Asia/Riyadh', 'yyyy-MM-dd');
@@ -176,7 +176,7 @@ function doPost(e) {
 
     if (action === 'saveSettings') {
       const st = body.settings || {};
-      const keys = ['absenceDeadline', 'closeDeadline', 'supervisorCode'];
+      const keys = ['absenceDeadline', 'closeDeadline', 'supervisorCode', 'memberCode', 'sectorChiefCode', 'teamChairCode', 'adminCode', 'thanksMessages'];
       const rows = sSet.getDataRange().getValues();
       keys.forEach((k) => {
         if (st[k] === undefined) return;

@@ -1,10 +1,10 @@
-const CACHE_NAME = 'rasd-pwa-v6';
-const STATIC_ASSETS = [
+const CACHE_NAME = 'rasd-pwa-v7';
+const ASSETS = [
   './',
   './index.html',
   './styles.css',
-  './data.js',
   './app.js',
+  './data.js',
   './manifest.webmanifest',
   './assets/logo_gold.png',
   './assets/logo_moe.png',
@@ -17,7 +17,7 @@ const STATIC_ASSETS = [
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(STATIC_ASSETS)).then(() => self.skipWaiting())
+    caches.open(CACHE_NAME).then((cache) => cache.addAll(ASSETS)).then(() => self.skipWaiting())
   );
 });
 
@@ -33,24 +33,34 @@ self.addEventListener('fetch', (event) => {
   const req = event.request;
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
-  // Network-first for external APIs (Google Apps Script, Google Fonts)
-  if (url.origin !== self.location.origin) {
+  // Always hit network for Google Apps Script API
+  if (url.hostname.includes('script.google.com') || url.hostname.includes('googleusercontent.com')) {
+    return;
+  }
+  // Network-first for HTML/JS/CSS so updates land immediately on phones
+  if (url.origin === self.location.origin && /\.(html|js|css)$/.test(url.pathname) || url.pathname.endsWith('/')) {
     event.respondWith(
-      fetch(req).catch(() => caches.match(req))
+      fetch(req).then((res) => {
+        if (res && res.status === 200) {
+          const copy = res.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(req, copy));
+        }
+        return res;
+      }).catch(() => caches.match(req))
     );
     return;
   }
-  // Stale-while-revalidate for local static assets
+  // Cache-first for static fonts/images
   event.respondWith(
     caches.match(req).then((cached) => {
-      const fetchPromise = fetch(req).then((res) => {
-        if (res && res.status === 200) {
-          const clone = res.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(req, clone));
+      if (cached) return cached;
+      return fetch(req).then((res) => {
+        if (res && res.status === 200 && res.type === 'basic') {
+          const copy = res.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(req, copy));
         }
         return res;
-      }).catch(() => cached);
-      return cached || fetchPromise;
+      });
     })
   );
 });

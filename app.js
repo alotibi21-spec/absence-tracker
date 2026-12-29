@@ -1,12 +1,12 @@
-/* منصة رصد — المنطق التفاعلي والربط السحابي */
+/* منصة رصد — المنطق التفاعلي، التقويم الدراسي (21 أسبوعًا)، والمزامنة السحابية */
 (function () {
   'use strict';
 
   const DATA = window.RASD_DATA || { members: [], schools: [] };
   const STORAGE_KEYS = {
-    session: 'rasd_session_v1',
+    session: 'rasd_session_v2',
     lastSchool: 'rasd_last_school_v1',
-    settings: 'rasd_settings_v1',
+    settings: 'rasd_settings_v2',
     records: 'rasd_records_v1',
     phones: 'rasd_phones_v1',
     apiUrl: 'rasd_api_url_v1',
@@ -15,11 +15,131 @@
 
   const DEFAULT_API_URL = 'https://script.google.com/macros/s/AKfycbzX7TwIqyd4Dft0xFJmJDLoOjuESE7CLXrdLwiM2uLA7TRXwKUy_0N484D-Wnj8x7AD/exec';
 
+  const SECTOR_CHIEFS = [
+    'د. زامل الرويس',
+    'حمد الحزيمي',
+    'ماجد المقاطي'
+  ];
+
+  const TEAM_CHAIR_NAME = 'د. غريب بن عبدالرحمن العضياني';
+  const TEAM_CHAIR_TITLE = 'رئيس الفريق التنفيذي بمحافظة الدوادمي';
+
   const DEFAULT_SETTINGS = {
     absenceDeadline: '08:00',
     closeDeadline: '13:00',
-    supervisorCode: 'SUP2026'
+    memberCode: '1448',
+    sectorChiefCode: 'NTQ1448',
+    teamChairCode: 'GH1448',
+    adminCode: 'AKO-1448',
+    thanksMessages: '[]'
   };
+
+  // ====== OFFICIAL 21-WEEK ACADEMIC CALENDAR (MOE Riyadh 1448–1449هـ) ======
+  // Source: Saudi MOE Academic Calendar (moe.gov.sa) & taqweem.app (General Regions / Riyadh)
+  // Covers Week 1 (Sun 27 Dec 2026) through Week 21 (Thu 24 Jun 2027), Sun–Thu only, excluding all official holidays:
+  // - Thu 7 Jan 2027 (Additional holiday)
+  // - 8–16 Jan 2027 (Mid-year break)
+  // - Sun–Mon 21–22 Feb 2027 (Founding Day holiday)
+  // - 26 Feb – 13 Mar 2027 (Eid Al-Fitr break — 2 weeks)
+  // - Sun 11 Apr 2027 (Additional holiday)
+  // - 7–22 May 2027 (Eid Al-Adha break — 2 weeks)
+  const OFFICIAL_HOLIDAYS = new Set([
+    '2027-01-07',
+    '2027-02-21', '2027-02-22',
+    '2027-04-11'
+  ]);
+
+  const CALENDAR_WEEK_DEFS = [
+    { num: 1,  term: 'الفصل الأول',  sunday: '2026-12-27', note: 'الأسبوع قبل الأخير من الفصل الدراسي الأول' },
+    { num: 2,  term: 'الفصل الأول',  sunday: '2027-01-03', note: 'اختبارات الفصل الأول (الخميس 7 يناير إجازة إضافية)' },
+    { num: 3,  term: 'الفصل الثاني', sunday: '2027-01-17', note: 'بداية الفصل الدراسي الثاني (بعد إجازة منتصف العام)' },
+    { num: 4,  term: 'الفصل الثاني', sunday: '2027-01-24', note: '' },
+    { num: 5,  term: 'الفصل الثاني', sunday: '2027-01-31', note: '' },
+    { num: 6,  term: 'الفصل الثاني', sunday: '2027-02-07', note: '' },
+    { num: 7,  term: 'الفصل الثاني', sunday: '2027-02-14', note: '' },
+    { num: 8,  term: 'الفصل الثاني', sunday: '2027-02-21', note: 'يُستثنى الأحد 21 والاثنين 22 فبراير (إجازة يوم التأسيس)' },
+    { num: 9,  term: 'الفصل الثاني', sunday: '2027-03-14', note: 'العودة بعد إجازة عيد الفطر المبارك' },
+    { num: 10, term: 'الفصل الثاني', sunday: '2027-03-21', note: '' },
+    { num: 11, term: 'الفصل الثاني', sunday: '2027-03-28', note: '' },
+    { num: 12, term: 'الفصل الثاني', sunday: '2027-04-04', note: '' },
+    { num: 13, term: 'الفصل الثاني', sunday: '2027-04-11', note: 'يُستثنى الأحد 11 أبريل (إجازة إضافية — تعليم الرياض)' },
+    { num: 14, term: 'الفصل الثاني', sunday: '2027-04-18', note: '' },
+    { num: 15, term: 'الفصل الثاني', sunday: '2027-04-25', note: '' },
+    { num: 16, term: 'الفصل الثاني', sunday: '2027-05-02', note: 'الأسبوع الأخير قبل إجازة عيد الأضحى' },
+    { num: 17, term: 'الفصل الثاني', sunday: '2027-05-23', note: 'العودة بعد إجازة عيد الأضحى المبارك' },
+    { num: 18, term: 'الفصل الثاني', sunday: '2027-05-30', note: '' },
+    { num: 19, term: 'الفصل الثاني', sunday: '2027-06-06', note: '' },
+    { num: 20, term: 'الفصل الثاني', sunday: '2027-06-13', note: '' },
+    { num: 21, term: 'الفصل الثاني', sunday: '2027-06-20', note: 'اختبارات الفصل الدراسي الثاني ونهاية العام الدراسي' }
+  ];
+
+  function addDaysUTC(dateStr, offset) {
+    const p = dateStr.split('-').map(Number);
+    const d = new Date(Date.UTC(p[0], p[1] - 1, p[2] + offset));
+    return d.toISOString().slice(0, 10);
+  }
+
+  const CALENDAR_WEEKS = CALENDAR_WEEK_DEFS.map((w) => {
+    const days = [];
+    for (let i = 0; i < 5; i++) {
+      const ds = addDaysUTC(w.sunday, i);
+      if (!OFFICIAL_HOLIDAYS.has(ds)) days.push(ds);
+    }
+    return {
+      num: w.num,
+      term: w.term,
+      sunday: w.sunday,
+      start: days[0],
+      end: days[days.length - 1],
+      days: days,
+      note: w.note
+    };
+  });
+
+  const ALL_SCHOOL_DAYS = CALENDAR_WEEKS.reduce((acc, w) => acc.concat(w.days), []);
+  const CALENDAR_MIN_DATE = ALL_SCHOOL_DAYS[0];
+  const CALENDAR_MAX_DATE = ALL_SCHOOL_DAYS[ALL_SCHOOL_DAYS.length - 1];
+
+  function getWeekForDate(dateStr) {
+    for (let i = 0; i < CALENDAR_WEEKS.length; i++) {
+      if (CALENDAR_WEEKS[i].days.indexOf(dateStr) !== -1) return CALENDAR_WEEKS[i];
+    }
+    for (let i = 0; i < CALENDAR_WEEKS.length; i++) {
+      const w = CALENDAR_WEEKS[i];
+      if (dateStr >= w.sunday && dateStr <= addDaysUTC(w.sunday, 6)) return w;
+    }
+    return null;
+  }
+
+  function getCurrentWeekNumber() {
+    const today = getRiyadhDateStr();
+    const exact = getWeekForDate(today);
+    if (exact) return exact.num;
+    for (let i = CALENDAR_WEEKS.length - 1; i >= 0; i--) {
+      if (today >= CALENDAR_WEEKS[i].start) return CALENDAR_WEEKS[i].num;
+    }
+    return 1;
+  }
+
+  function getAdjacentSchoolDay(dateStr, dir) {
+    const idx = ALL_SCHOOL_DAYS.indexOf(dateStr);
+    if (idx !== -1) {
+      const nextIdx = idx + dir;
+      if (nextIdx >= 0 && nextIdx < ALL_SCHOOL_DAYS.length) return ALL_SCHOOL_DAYS[nextIdx];
+      return dateStr;
+    }
+    if (dir < 0) {
+      for (let i = ALL_SCHOOL_DAYS.length - 1; i >= 0; i--) {
+        if (ALL_SCHOOL_DAYS[i] < dateStr) return ALL_SCHOOL_DAYS[i];
+      }
+      return ALL_SCHOOL_DAYS[0];
+    } else {
+      for (let i = 0; i < ALL_SCHOOL_DAYS.length; i++) {
+        if (ALL_SCHOOL_DAYS[i] > dateStr) return ALL_SCHOOL_DAYS[i];
+      }
+      return ALL_SCHOOL_DAYS[ALL_SCHOOL_DAYS.length - 1];
+    }
+  }
 
   // Fast indexes
   const schoolById = new Map();
@@ -36,46 +156,6 @@
     if (list) list.push(s);
   });
 
-  // State
-  const state = {
-    session: loadJSON(STORAGE_KEYS.session, null),
-    lastSchoolId: localStorage.getItem(STORAGE_KEYS.lastSchool) || '',
-    settings: (function () {
-      const raw = Object.assign({}, DEFAULT_SETTINGS, loadJSON(STORAGE_KEYS.settings, {}));
-      const mAbs = String(raw.absenceDeadline || '').match(/(?:^|\s)(\d{1,2}):(\d{2})(?::\d{2})?(?:\s|$)/);
-      const mCls = String(raw.closeDeadline || '').match(/(?:^|\s)(\d{1,2}):(\d{2})(?::\d{2})?(?:\s|$)/);
-      raw.absenceDeadline = mAbs ? (String(parseInt(mAbs[1], 10)).padStart(2, '0') + ':' + mAbs[2]) : '08:00';
-      raw.closeDeadline = mCls ? (String(parseInt(mCls[1], 10)).padStart(2, '0') + ':' + mCls[2]) : '13:00';
-      return raw;
-    })(),
-    records: loadJSON(STORAGE_KEYS.records, {}),
-    phones: loadJSON(STORAGE_KEYS.phones, {}),
-    apiUrl: localStorage.getItem(STORAGE_KEYS.apiUrl) || DEFAULT_API_URL,
-    activeTab: 'dashboard',
-    selectedDate: getRiyadhDateStr(),
-    statusFilter: 'all',
-    memberFilter: 'mine', // 'mine' | 'all' | memberCode (M01..M42)
-    searchQuery: '',
-    reportSearchQuery: '',
-    genderFilter: 'all',
-    stageFilter: 'all',
-    reportPeriod: 'weekly',
-    reportScope: 'all', // 'all' (405 schools / 42 members) | 'mine'
-    expandedMembers: new Set(),
-    editingPhoneSchoolId: null,
-    deferredInstallPrompt: null
-  };
-
-  // Check ?api= URL parameter for instant zero-config cloud linking
-  try {
-    const params = new URLSearchParams(window.location.search);
-    const apiParam = params.get('api');
-    if (apiParam && apiParam.startsWith('https://script.google.com/')) {
-      state.apiUrl = apiParam.trim();
-      localStorage.setItem(STORAGE_KEYS.apiUrl, state.apiUrl);
-    }
-  } catch (_) {}
-
   // ====== UTILITIES ======
   function loadJSON(key, fallback) {
     try {
@@ -83,20 +163,6 @@
       return raw ? JSON.parse(raw) : fallback;
     } catch (_) {
       return fallback;
-    }
-  }
-
-  function saveState() {
-    localStorage.setItem(STORAGE_KEYS.settings, JSON.stringify(state.settings));
-    localStorage.setItem(STORAGE_KEYS.records, JSON.stringify(state.records));
-    localStorage.setItem(STORAGE_KEYS.phones, JSON.stringify(state.phones));
-    if (state.lastSchoolId) {
-      localStorage.setItem(STORAGE_KEYS.lastSchool, state.lastSchoolId);
-    }
-    if (state.session) {
-      localStorage.setItem(STORAGE_KEYS.session, JSON.stringify(state.session));
-    } else {
-      localStorage.removeItem(STORAGE_KEYS.session);
     }
   }
 
@@ -112,163 +178,238 @@
       .replace(/&/g, '&amp;')
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;');
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function normalizeTimeHHMM(val, fallback) {
+    if (!val) return fallback || '';
+    const s = String(val).replace(/^'+/, '').trim();
+    const m = s.match(/(?:^|\s|T)(\d{1,2}):(\d{2})(?::\d{2})?(?:\s|$|Z)/);
+    if (m) return String(parseInt(m[1], 10)).padStart(2, '0') + ':' + m[2];
+    return fallback || '';
   }
 
   function getRiyadhParts(dateObj) {
     const d = dateObj || new Date();
-    const parts = new Intl.DateTimeFormat('en-CA', {
+    const fmt = new Intl.DateTimeFormat('en-CA', {
       timeZone: 'Asia/Riyadh',
-      year: 'numeric', month: '2-digit', day: '2-digit',
-      hour: '2-digit', minute: '2-digit', second: '2-digit',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
       hour12: false
-    }).formatToParts(d);
-    const map = {};
-    parts.forEach((p) => { map[p.type] = p.value; });
-    const hh = map.hour === '24' ? '00' : map.hour;
+    });
+    const parts = {};
+    fmt.formatToParts(d).forEach((p) => { parts[p.type] = p.value; });
+    const hh = parts.hour === '24' ? '00' : parts.hour;
     return {
-      dateStr: map.year + '-' + map.month + '-' + map.day,
-      timeStr: hh + ':' + map.minute,
-      fullTimeStr: hh + ':' + map.minute + ':' + map.second
+      dateStr: parts.year + '-' + parts.month + '-' + parts.day,
+      timeStr: hh + ':' + parts.minute,
+      fullTimeStr: hh + ':' + parts.minute + ':' + parts.second
     };
   }
 
-  function getRiyadhDateStr(offsetDays) {
-    const d = new Date();
-    if (offsetDays) d.setDate(d.getDate() + offsetDays);
-    return getRiyadhParts(d).dateStr;
-  }
-
-  function getArabicDateLabel(dateStr) {
-    try {
-      const parts = dateStr.split('-').map(Number);
-      const d = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2], 9, 0, 0));
-      const hijri = new Intl.DateTimeFormat('ar-SA-u-ca-islamic-umalqura', {
-        timeZone: 'Asia/Riyadh', weekday: 'long', day: 'numeric', month: 'long', year: 'numeric'
-      }).format(d);
-      const greg = new Intl.DateTimeFormat('ar-SA', {
-        timeZone: 'Asia/Riyadh', day: 'numeric', month: 'numeric', year: 'numeric'
-      }).format(d);
-      return hijri + ' (' + greg + ')';
-    } catch (_) {
-      return dateStr;
-    }
-  }
-
-  function normalizeTimeHHMM(val, fallback) {
-    const fb = fallback !== undefined ? fallback : '';
-    if (val === null || val === undefined) return fb;
-    const s = normalizeDigits(String(val)).replace(/^'+/, '').trim();
-    if (!s) return fb;
-    // Matches "08:00", "8:00", "08:00:00", or "Sat Dec 30 1899 08:00:00 GMT+0306 (...)"
-    const m = s.match(/(?:^|\s)(\d{1,2}):(\d{2})(?::\d{2})?(?:\s|$)/);
-    if (m) {
-      const hh = String(parseInt(m[1], 10)).padStart(2, '0');
-      const mm = m[2];
-      return hh + ':' + mm;
-    }
-    return fb;
+  function getRiyadhDateStr() {
+    return getRiyadhParts().dateStr;
   }
 
   function formatTimeArabic(hhmm) {
-    hhmm = normalizeTimeHHMM(hhmm, '');
-    if (!hhmm) return '—';
-    const [hStr, mStr] = hhmm.split(':');
-    const h = parseInt(hStr, 10);
-    if (isNaN(h)) return hhmm;
-    const period = h < 12 ? 'ص' : 'م';
-    const h12 = h === 0 ? 12 : (h > 12 ? h - 12 : h);
-    return h12 + ':' + (mStr || '00') + ' ' + period;
+    const clean = normalizeTimeHHMM(hhmm, '');
+    if (!clean) return '—';
+    const p = clean.split(':').map(Number);
+    const h = p[0], m = p[1];
+    const period = h >= 12 ? 'م' : 'ص';
+    const h12 = h % 12 === 0 ? 12 : h % 12;
+    return '<span class="num">' + h12 + ':' + String(m).padStart(2, '0') + '</span> ' + period;
   }
 
-  function getRecentSchoolDays(count) {
-    const days = [];
-    const cur = new Date();
-    let guard = 0;
-    while (days.length < count && guard < 60) {
-      const ds = getRiyadhParts(cur).dateStr;
-      const parts = ds.split('-').map(Number);
-      const dow = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2], 9, 0, 0)).getUTCDay();
-      if (dow >= 0 && dow <= 4) {
-        days.push(ds);
-      }
-      cur.setDate(cur.getDate() - 1);
-      guard++;
+  function formatShortDate(dateStr) {
+    if (!dateStr) return '—';
+    const p = dateStr.split('-').map(Number);
+    const d = new Date(Date.UTC(p[0], p[1] - 1, p[2], 12, 0, 0));
+    return new Intl.DateTimeFormat('ar-SA-u-nu-latn', {
+      timeZone: 'Asia/Riyadh',
+      day: 'numeric',
+      month: 'short'
+    }).format(d);
+  }
+
+  function getArabicDateLabel(dateStr) {
+    if (!dateStr) return '';
+    const p = dateStr.split('-').map(Number);
+    const d = new Date(Date.UTC(p[0], p[1] - 1, p[2], 12, 0, 0));
+    return new Intl.DateTimeFormat('ar-SA-u-nu-latn', {
+      timeZone: 'Asia/Riyadh',
+      weekday: 'long',
+      year: 'numeric',
+      month: 'long',
+      day: 'numeric'
+    }).format(d);
+  }
+
+  function getShortDayName(dateStr) {
+    const p = dateStr.split('-').map(Number);
+    const d = new Date(Date.UTC(p[0], p[1] - 1, p[2], 12, 0, 0));
+    return new Intl.DateTimeFormat('ar-SA', { timeZone: 'Asia/Riyadh', weekday: 'long' }).format(d);
+  }
+
+  function parseThanksMessages(raw) {
+    try {
+      if (Array.isArray(raw)) return raw;
+      const arr = JSON.parse(String(raw || '[]'));
+      return Array.isArray(arr) ? arr : [];
+    } catch (_) {
+      return [];
     }
-    return days;
+  }
+
+  function getThanksMessages() {
+    return parseThanksMessages(state.settings.thanksMessages)
+      .slice()
+      .sort((a, b) => String(b.createdAt || b.date || '').localeCompare(String(a.createdAt || a.date || '')));
+  }
+
+  function timeToMinutes(hhmm) {
+    const clean = normalizeTimeHHMM(hhmm, '');
+    if (!clean) return null;
+    const p = clean.split(':').map(Number);
+    return p[0] * 60 + p[1];
+  }
+
+  // ====== STATE ======
+  const initialToday = getRiyadhDateStr();
+  const state = {
+    session: loadJSON(STORAGE_KEYS.session, null),
+    lastSchoolId: localStorage.getItem(STORAGE_KEYS.lastSchool) || '',
+    settings: (function () {
+      const raw = Object.assign({}, DEFAULT_SETTINGS, loadJSON(STORAGE_KEYS.settings, {}));
+      raw.absenceDeadline = normalizeTimeHHMM(raw.absenceDeadline, DEFAULT_SETTINGS.absenceDeadline);
+      raw.closeDeadline = normalizeTimeHHMM(raw.closeDeadline, DEFAULT_SETTINGS.closeDeadline);
+      if (!raw.memberCode) raw.memberCode = DEFAULT_SETTINGS.memberCode;
+      if (!raw.sectorChiefCode) raw.sectorChiefCode = DEFAULT_SETTINGS.sectorChiefCode;
+      if (!raw.teamChairCode) raw.teamChairCode = DEFAULT_SETTINGS.teamChairCode;
+      if (!raw.adminCode) raw.adminCode = DEFAULT_SETTINGS.adminCode;
+      if (!raw.thanksMessages) raw.thanksMessages = '[]';
+      return raw;
+    })(),
+    records: loadJSON(STORAGE_KEYS.records, {}),
+    phones: loadJSON(STORAGE_KEYS.phones, {}),
+    apiUrl: localStorage.getItem(STORAGE_KEYS.apiUrl) || DEFAULT_API_URL,
+    activeTab: 'dashboard',
+    lastKnownToday: initialToday,
+    selectedDate: initialToday, // Always defaults to today («كل يوم بيومه»)
+    principalWeekNum: getCurrentWeekNumber(),
+    reportWeekMode: 'week_' + getCurrentWeekNumber(), // 'week_1'..'week_21' | 'all_21' | 'selected_day'
+    statusFilter: 'all',
+    memberFilter: 'mine',
+    searchQuery: '',
+    reportSearchQuery: '',
+    genderFilter: 'all',
+    stageFilter: 'all',
+    reportScope: 'all',
+    expandedMembers: new Set(),
+    editingPhoneSchoolId: null,
+    thanksSelectedSchoolIds: [],
+    thanksSchoolSearch: '',
+    deferredInstallPrompt: null
+  };
+
+  // Validate legacy session objects gracefully
+  if (state.session && state.session.role === 'supervisor') {
+    state.session = null;
+  }
+
+  // Check ?api= URL parameter
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const apiParam = params.get('api');
+    if (apiParam && apiParam.startsWith('https://script.google.com/')) {
+      state.apiUrl = apiParam.trim();
+      localStorage.setItem(STORAGE_KEYS.apiUrl, state.apiUrl);
+    }
+  } catch (_) {}
+
+  function saveState() {
+    localStorage.setItem(STORAGE_KEYS.settings, JSON.stringify(state.settings));
+    localStorage.setItem(STORAGE_KEYS.records, JSON.stringify(state.records));
+    localStorage.setItem(STORAGE_KEYS.phones, JSON.stringify(state.phones));
+    if (state.lastSchoolId) localStorage.setItem(STORAGE_KEYS.lastSchool, state.lastSchoolId);
+    if (state.session) localStorage.setItem(STORAGE_KEYS.session, JSON.stringify(state.session));
+    else localStorage.removeItem(STORAGE_KEYS.session);
+  }
+
+  function showToast(msg) {
+    const el = document.getElementById('toast');
+    if (!el) return;
+    el.textContent = msg;
+    el.classList.add('show');
+    clearTimeout(showToast._t);
+    showToast._t = setTimeout(() => el.classList.remove('show'), 3200);
   }
 
   function getRecord(dateStr, schoolId) {
-    return (state.records[dateStr] && state.records[dateStr][schoolId]) || null;
+    const day = state.records[dateStr];
+    return (day && day[schoolId]) ? day[schoolId] : null;
   }
 
   function computeSchoolStatus(schoolId, dateStr) {
     const rec = getRecord(dateStr, schoolId);
-    const now = getRiyadhParts();
-    const isToday = dateStr === now.dateStr;
-    const isPast = dateStr < now.dateStr;
-    const afterAbsence = isPast || (isToday && now.timeStr > state.settings.absenceDeadline);
-    const afterClose = isPast || (isToday && now.timeStr > state.settings.closeDeadline);
+    const today = getRiyadhDateStr();
+    const nowMin = timeToMinutes(getRiyadhParts().timeStr);
+    const absDead = timeToMinutes(state.settings.absenceDeadline) || 480;
+    const clsDead = timeToMinutes(state.settings.closeDeadline) || 780;
+    const isToday = (dateStr === today);
 
     if (rec && rec.absenceDone && rec.closeDone) {
-      return { color: 'green', label: 'مكتمل', subLabel: 'تم التثبيت والإغلاق', isLate: false, rec: rec };
+      return { color: 'green', label: 'مكتمل', detail: 'تم التثبيت والإغلاق', rec: rec };
     }
     if (rec && rec.absenceDone && !rec.closeDone) {
-      if (afterClose) {
-        return { color: 'red', label: 'متأخر في الإغلاق', subLabel: 'ثبّت الغياب ولم يُغلق اليوم', isLate: true, rec: rec };
-      }
-      return { color: 'yellow', label: 'بانتظار الإغلاق', subLabel: 'تم تثبيت الغياب فقط', isLate: false, rec: rec };
+      const closeOverdue = !isToday ? (dateStr < today) : (nowMin > clsDead);
+      return {
+        color: closeOverdue ? 'yellow' : 'yellow',
+        label: closeOverdue ? 'متأخر في الإغلاق' : 'بانتظار الإغلاق',
+        detail: 'تم تثبيت الغياب فقط',
+        rec: rec
+      };
     }
+    const absOverdue = !isToday ? (dateStr < today) : (nowMin > absDead);
     return {
       color: 'red',
-      label: afterAbsence ? 'متأخر' : 'لم يبدأ بعد',
-      subLabel: afterAbsence ? 'تجاوز موعد تثبيت الغياب' : 'بانتظار تثبيت الغياب',
-      isLate: afterAbsence,
+      label: absOverdue ? 'لم يُسجّل' : 'لم يُثبّت بعد',
+      detail: 'لم يتم التثبيت ولا الإغلاق',
       rec: rec
     };
   }
 
-  function normalizeSaudiPhone(phone) {
-    let p = normalizeDigits(phone).replace(/[^0-9]/g, '');
-    if (!p) return '';
-    if (p.startsWith('00966')) p = p.slice(2);
-    else if (p.startsWith('05') && p.length === 10) p = '966' + p.slice(1);
-    else if (p.startsWith('5') && p.length === 9) p = '966' + p;
-    return p;
-  }
-
-  function buildWhatsAppUrl(school, statusInfo, dateStr) {
-    const phone = normalizeSaudiPhone(state.phones[school.id] || '');
-    let needed = 'تثبيت الغياب وإغلاق اليوم الدراسي';
-    if (statusInfo.rec && statusInfo.rec.absenceDone && !statusInfo.rec.closeDone) {
-      needed = 'إغلاق اليوم الدراسي في نظام نور ومدرستي';
-    } else if (!statusInfo.rec || !statusInfo.rec.absenceDone) {
-      needed = 'تثبيت الغياب اليومي';
+  function buildWhatsAppUrl(school, dateStr) {
+    const rawPhone = normalizeDigits(state.phones[school.id] || '').replace(/[^\d]/g, '');
+    let intl = '';
+    if (rawPhone) {
+      if (rawPhone.startsWith('05') && rawPhone.length === 10) intl = '966' + rawPhone.slice(1);
+      else if (rawPhone.startsWith('5') && rawPhone.length === 9) intl = '966' + rawPhone;
+      else if (rawPhone.startsWith('966')) intl = rawPhone;
+      else intl = rawPhone;
     }
+    const st = computeSchoolStatus(school.id, dateStr);
     const msg =
       'السلام عليكم ورحمة الله وبركاته\n' +
-      'المكرم مدير مدرسة: ' + school.name + '\n' +
-      'تذكير ودي عبر منصة رصد بضرورة ' + needed + ' لهذا اليوم (' + dateStr + ').\n' +
-      'شاكرين لكم تعاونكم وحرصكم الدائم.';
+      'تذكير ودي من الفريق التنفيذي بمحافظة الدوادمي بخصوص مدرسة: ' + school.name + ' (' + school.id + ')\n' +
+      'تاريخ: ' + getArabicDateLabel(dateStr) + '\n' +
+      'الحالة الحالية: ' + st.label + ' (' + st.detail + ')\n' +
+      'نأمل المبادرة بتثبيت الغياب وإغلاق اليوم الدراسي عبر منصة رصد، شاكرين تعاونكم.';
     const encoded = encodeURIComponent(msg);
-    return phone ? ('https://wa.me/' + phone + '?text=' + encoded) : ('https://wa.me/?text=' + encoded);
+    return intl ? ('https://wa.me/' + intl + '?text=' + encoded) : ('https://wa.me/?text=' + encoded);
   }
 
-  let toastTimer = null;
-  function showToast(msg) {
-    const el = document.getElementById('toast');
-    el.textContent = msg;
-    el.classList.add('show');
-    clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => el.classList.remove('show'), 3000);
-  }
-
-  // ====== CLOUD SYNC (Google Apps Script) ======
+  // ====== CLOUD SYNC (Google Apps Script — 220 days for full 21 weeks) ======
   function updateSyncPill(statusText, isCloud) {
     const pill = document.getElementById('syncPill');
     const txt = document.getElementById('syncPillText');
-    txt.textContent = statusText;
-    pill.classList.toggle('cloud', !!isCloud);
+    if (txt) txt.textContent = statusText;
+    if (pill) pill.classList.toggle('cloud', !!isCloud);
   }
 
   async function syncFromCloud(silent) {
@@ -278,17 +419,38 @@
     }
     try {
       updateSyncPill('جاري المزامنة...', true);
-      const res = await fetch(state.apiUrl + '?action=sync&days=40', { method: 'GET' });
+      const res = await fetch(state.apiUrl + '?action=sync&days=220', { method: 'GET' });
       const json = await res.json();
       if (!json || !json.ok) throw new Error(json && json.error ? json.error : 'خطأ في الاستجابة');
       if (json.settings) {
-        const merged = Object.assign({}, DEFAULT_SETTINGS, json.settings);
+        const merged = Object.assign({}, DEFAULT_SETTINGS, state.settings, json.settings);
         merged.absenceDeadline = normalizeTimeHHMM(merged.absenceDeadline, DEFAULT_SETTINGS.absenceDeadline);
         merged.closeDeadline = normalizeTimeHHMM(merged.closeDeadline, DEFAULT_SETTINGS.closeDeadline);
+        if (!merged.memberCode) merged.memberCode = DEFAULT_SETTINGS.memberCode;
+        if (!merged.sectorChiefCode) merged.sectorChiefCode = DEFAULT_SETTINGS.sectorChiefCode;
+        if (!merged.teamChairCode) merged.teamChairCode = DEFAULT_SETTINGS.teamChairCode;
+        if (!merged.adminCode) merged.adminCode = DEFAULT_SETTINGS.adminCode;
+        if (!merged.thanksMessages) merged.thanksMessages = '[]';
         state.settings = merged;
       }
       if (json.phones) {
-        state.phones = Object.assign({}, state.phones, json.phones);
+        if (json.phones.__THANKS__ !== undefined) {
+          state.settings.thanksMessages = String(json.phones.__THANKS__ || '[]');
+        }
+        if (json.phones.__CODES__) {
+          try {
+            const c = JSON.parse(String(json.phones.__CODES__));
+            if (c.memberCode) state.settings.memberCode = c.memberCode;
+            if (c.sectorChiefCode) state.settings.sectorChiefCode = c.sectorChiefCode;
+            if (c.teamChairCode) state.settings.teamChairCode = c.teamChairCode;
+            if (c.adminCode) state.settings.adminCode = c.adminCode;
+          } catch (_) {}
+        }
+        const cleanPhones = {};
+        Object.keys(json.phones).forEach((k) => {
+          if (!k.startsWith('__')) cleanPhones[k] = json.phones[k];
+        });
+        state.phones = Object.assign({}, state.phones, cleanPhones);
       }
       if (json.records) {
         Object.keys(json.records).forEach((d) => {
@@ -303,7 +465,7 @@
       }
       saveState();
       updateSyncPill('متصل سحابيًا', true);
-      if (!silent) showToast('تمت المزامنة مع Google Sheets بنجاح');
+      if (!silent) showToast('تمت المزامنة مع السحابة بنجاح');
       renderApp();
       return true;
     } catch (err) {
@@ -333,22 +495,122 @@
     }
   }
 
-  // ====== CLOCK ======
+  // ====== CLOCK & AUTO DAILY RESET («كل يوم بيومه») ======
   function updateClock() {
     const now = getRiyadhParts();
+    // Auto-reset to new day if midnight rolled over while user was viewing today
+    if (now.dateStr !== state.lastKnownToday) {
+      const wasOnOldToday = (state.selectedDate === state.lastKnownToday);
+      state.lastKnownToday = now.dateStr;
+      if (wasOnOldToday) {
+        state.selectedDate = now.dateStr;
+        state.principalWeekNum = getCurrentWeekNumber();
+        renderApp();
+      }
+    }
     const clk = document.getElementById('loginClock');
     const dt = document.getElementById('loginDate');
-    if (clk) clk.textContent = formatTimeArabic(now.timeStr);
+    if (clk) clk.innerHTML = formatTimeArabic(now.timeStr);
     if (dt) dt.textContent = getArabicDateLabel(now.dateStr);
     const heroClk = document.getElementById('heroClock');
-    if (heroClk) heroClk.textContent = formatTimeArabic(now.timeStr);
+    if (heroClk) heroClk.innerHTML = formatTimeArabic(now.timeStr);
   }
   setInterval(updateClock, 15000);
 
-  // ====== PRINCIPAL LOGIN HELPERS (Instant Suggestions + Remember Last School) ======
+  // ====== TOP GLOBAL ACHIEVEMENT INDICATORS (Day-by-Day) ======
+  function renderGlobalProgress() {
+    const total = DATA.schools.length || 1;
+    const dateStr = state.selectedDate;
+    const today = getRiyadhDateStr();
+    let absCount = 0;
+    let closeCount = 0;
+    DATA.schools.forEach((s) => {
+      const r = getRecord(dateStr, s.id);
+      if (r && r.absenceDone) absCount++;
+      if (r && r.closeDone) closeCount++;
+    });
+    const absPct = Math.round((absCount / total) * 100);
+    const closePct = Math.round((closeCount / total) * 100);
+
+    const wk = getWeekForDate(dateStr);
+    const wkText = wk ? (' • الأسبوع ' + wk.num + ' (' + wk.term + ')') : '';
+    const dayTag = (dateStr === today) ? ' — إحصائيات اليوم' : ' — يوم محدد من السجل';
+
+    document.getElementById('gpTotalSchools').textContent = String(DATA.schools.length);
+    document.getElementById('gpDateLabel').textContent = getArabicDateLabel(dateStr) + wkText + dayTag;
+
+    const dp = document.getElementById('gpDatePicker');
+    if (dp) {
+      dp.min = CALENDAR_MIN_DATE;
+      dp.max = CALENDAR_MAX_DATE;
+      if (dp.value !== dateStr) dp.value = dateStr;
+    }
+
+    const todayBtn = document.getElementById('gpTodayBtn');
+    if (todayBtn) todayBtn.classList.toggle('hidden', dateStr === today);
+
+    document.getElementById('gpAbsPct').textContent = absPct + '%';
+    document.getElementById('gpAbsBar').style.width = absPct + '%';
+    document.getElementById('gpAbsBarWrap').setAttribute('aria-valuenow', String(absPct));
+    document.getElementById('gpAbsMeta').innerHTML =
+      '<span class="num">' + absCount + '</span> من <span class="num">' + DATA.schools.length + '</span> مدرسة قامت بتثبيت الغياب';
+
+    document.getElementById('gpClosePct').textContent = closePct + '%';
+    document.getElementById('gpCloseBar').style.width = closePct + '%';
+    document.getElementById('gpCloseBarWrap').setAttribute('aria-valuenow', String(closePct));
+    document.getElementById('gpCloseMeta').innerHTML =
+      '<span class="num">' + closeCount + '</span> من <span class="num">' + DATA.schools.length + '</span> مدرسة أغلقت اليوم الدراسي';
+  }
+
+  function setSelectedDate(newDate) {
+    if (!newDate) return;
+    state.selectedDate = newDate;
+    renderApp();
+  }
+
+  // ====== PUBLIC APPRECIATION BOARD (Dr. Gharib) ======
+  function renderPublicThanksBoard() {
+    const sec = document.getElementById('publicThanksSection');
+    if (!sec) return;
+    const msgs = getThanksMessages();
+    if (!msgs.length) {
+      sec.classList.add('hidden');
+      sec.innerHTML = '';
+      return;
+    }
+    sec.classList.remove('hidden');
+    sec.innerHTML =
+      '<div class="thanks-board-header">' +
+        '<div>' +
+          '<h2 class="thanks-board-title">🏅 لوحة الشكر والتقدير للمدارس المنجزة</h2>' +
+          '<p class="thanks-board-signer">' + TEAM_CHAIR_TITLE + ' — ' + TEAM_CHAIR_NAME + '</p>' +
+        '</div>' +
+        '<span class="status-badge badge-green num">' + msgs.length + ' رسالة</span>' +
+      '</div>' +
+      '<div class="thanks-list">' +
+        msgs.slice(0, 5).map((m) => {
+          const chips = (m.schools && m.schools.length)
+            ? '<div class="thanks-school-chips">' + m.schools.map((sc) =>
+                '<span class="thanks-school-chip">🏫 ' + escapeHtml(sc.name) + ' (<span class="num">' + escapeHtml(sc.id) + '</span>)</span>'
+              ).join('') + '</div>'
+            : '';
+          return '<article class="thanks-card">' +
+            '<div class="thanks-card-top">' +
+              '<div class="thanks-card-title">' + escapeHtml(m.title || 'شكر وتقدير') + '</div>' +
+              '<div class="thanks-card-date">' + escapeHtml(m.dateLabel || getArabicDateLabel(m.date || getRiyadhDateStr())) + '</div>' +
+            '</div>' +
+            '<p class="thanks-card-body">' + escapeHtml(m.text) + '</p>' +
+            chips +
+          '</article>';
+        }).join('') +
+      '</div>';
+  }
+
+  // ====== LOGIN & GLOBAL CONTROLS ======
   function loginAsPrincipal(school) {
     state.session = { role: 'principal', schoolId: school.id };
     state.lastSchoolId = school.id;
+    state.principalWeekNum = getCurrentWeekNumber();
     saveState();
     const sugg = document.getElementById('schoolSuggestions');
     if (sugg) sugg.classList.add('hidden');
@@ -371,8 +633,8 @@
     box.classList.remove('hidden');
     box.innerHTML =
       '<div>' +
-        '<div style="font-size:0.78rem;color:var(--green-text);font-weight:700;">الدخول السريع لمدرستك المحفوظة</div>' +
-        '<div style="font-weight:700;color:var(--navy-900);font-size:0.96rem;">' + escapeHtml(sc.name) + ' (<span class="num">' + escapeHtml(sc.id) + '</span>)</div>' +
+        '<div style="font-size:0.92rem;color:var(--green-text);font-weight:700;">الدخول السريع لمدرستك المحفوظة</div>' +
+        '<div style="font-weight:700;color:var(--navy-950);font-size:1.06rem;">' + escapeHtml(sc.name) + ' (<span class="num">' + escapeHtml(sc.id) + '</span>)</div>' +
       '</div>' +
       '<button type="button" id="btnResumeLastSchool" class="btn btn-green btn-sm">دخول مباشر</button>';
     document.getElementById('btnResumeLastSchool').addEventListener('click', () => loginAsPrincipal(sc));
@@ -381,10 +643,7 @@
   function searchSchoolsInstant(rawQuery) {
     const q = normalizeDigits(rawQuery).toLowerCase();
     if (!q) return [];
-    const exactId = [];
-    const startsId = [];
-    const containsId = [];
-    const nameMatches = [];
+    const exactId = [], startsId = [], containsId = [], nameMatches = [];
     for (let i = 0; i < DATA.schools.length; i++) {
       const s = DATA.schools[i];
       const idLow = s.id.toLowerCase();
@@ -397,20 +656,32 @@
     return exactId.concat(startsId, containsId, nameMatches).slice(0, 8);
   }
 
-  function initLoginHelpers() {
+  function initGlobalAndLoginHandlers() {
+    // Top day navigation bar
+    document.getElementById('gpRefreshBtn').addEventListener('click', () => syncFromCloud(false));
+    document.getElementById('gpPrevDayBtn').addEventListener('click', () => {
+      setSelectedDate(getAdjacentSchoolDay(state.selectedDate, -1));
+    });
+    document.getElementById('gpNextDayBtn').addEventListener('click', () => {
+      setSelectedDate(getAdjacentSchoolDay(state.selectedDate, 1));
+    });
+    document.getElementById('gpTodayBtn').addEventListener('click', () => {
+      setSelectedDate(getRiyadhDateStr());
+    });
+    document.getElementById('gpDatePicker').addEventListener('change', (e) => {
+      if (e.target.value) setSelectedDate(e.target.value);
+    });
+
+    // Populate member dropdown
     const mSel = document.getElementById('memberSelect');
-    mSel.innerHTML = '<option value="">— اختر اسم عضو الفريق التنفيذي —</option>' +
+    mSel.innerHTML =
+      '<option value="">— اختر اسم عضو الفريق التنفيذي —</option>' +
+      '<option value="__ALL__">جميع أعضاء الفريق (عرض عام للقطاع)</option>' +
       DATA.members.map((m) =>
         '<option value="' + escapeHtml(m.code) + '">' + escapeHtml(m.name) + ' (' + m.schoolCount + ' مدرسة)</option>'
       ).join('');
 
-    mSel.addEventListener('change', (e) => {
-      if (e.target.value) {
-        document.getElementById('memberCodeInput').value = e.target.value;
-      }
-    });
-
-    // Instant suggestions for Principal school number/name search
+    // Principal instant suggestions
     const scInput = document.getElementById('schoolCodeInput');
     const suggBox = document.getElementById('schoolSuggestions');
 
@@ -439,17 +710,10 @@
       });
     }
 
-    scInput.addEventListener('input', (e) => {
-      hideLoginError();
-      renderSuggestions(e.target.value);
-    });
-    scInput.addEventListener('focus', (e) => {
-      if (e.target.value.trim()) renderSuggestions(e.target.value);
-    });
+    scInput.addEventListener('input', (e) => { hideLoginError(); renderSuggestions(e.target.value); });
+    scInput.addEventListener('focus', (e) => { if (e.target.value.trim()) renderSuggestions(e.target.value); });
     document.addEventListener('click', (e) => {
-      if (!e.target.closest('.search-wrap')) {
-        suggBox.classList.add('hidden');
-      }
+      if (!e.target.closest('.search-wrap')) suggBox.classList.add('hidden');
     });
 
     // Role tab switching
@@ -459,24 +723,20 @@
         document.querySelectorAll('.role-tab').forEach((b) => b.classList.toggle('active', b === btn));
         document.getElementById('formPrincipal').classList.toggle('hidden', role !== 'principal');
         document.getElementById('formMember').classList.toggle('hidden', role !== 'member');
-        document.getElementById('formSupervisor').classList.toggle('hidden', role !== 'supervisor');
+        document.getElementById('formSectorChief').classList.toggle('hidden', role !== 'sector_chief');
+        document.getElementById('formTeamChair').classList.toggle('hidden', role !== 'team_chair');
         hideLoginError();
       });
     });
 
+    // Principal submit
     document.getElementById('formPrincipal').addEventListener('submit', (e) => {
       e.preventDefault();
       const raw = normalizeDigits(scInput.value).toUpperCase();
       const exact = schoolById.get(raw);
-      if (exact) {
-        loginAsPrincipal(exact);
-        return;
-      }
+      if (exact) { loginAsPrincipal(exact); return; }
       const matches = searchSchoolsInstant(raw);
-      if (matches.length === 1) {
-        loginAsPrincipal(matches[0]);
-        return;
-      }
+      if (matches.length === 1) { loginAsPrincipal(matches[0]); return; }
       if (matches.length > 1) {
         renderSuggestions(raw);
         showLoginError('توجد أكثر من مدرسة مطابقة — اختر مدرستك مباشرة من قائمة الاقتراحات أدناه.');
@@ -485,43 +745,111 @@
       showLoginError('لم يتم العثور على مدرسة بهذا الرقم الوزاري أو الاسم. تأكد وحاول مجددًا.');
     });
 
+    // Member submit (Unified code 1448)
     document.getElementById('formMember').addEventListener('submit', (e) => {
       e.preventDefault();
-      let raw = normalizeDigits(document.getElementById('memberCodeInput').value).toUpperCase();
-      if (/^\d{1,2}$/.test(raw)) raw = 'M' + raw.padStart(2, '0');
-      const member = memberByCode.get(raw);
-      if (!member) {
-        showLoginError('رمز عضو الفريق غير صحيح. استخدم الرمز من M01 إلى M42 أو اختر الاسم من القائمة.');
+      const pin = normalizeDigits(document.getElementById('memberPinInput').value).toUpperCase();
+      const expected = String(state.settings.memberCode || '1448').toUpperCase();
+      if (pin !== expected) {
+        showLoginError('رمز دخول أعضاء الفريق التنفيذي غير صحيح.');
         return;
       }
-      state.session = { role: 'member', memberCode: member.code };
+      const selected = document.getElementById('memberSelect').value;
+      if (!selected) {
+        showLoginError('يرجى اختيار اسمك من قائمة أعضاء الفريق التنفيذي.');
+        return;
+      }
+      if (selected === '__ALL__') {
+        state.session = { role: 'member', memberCode: '__ALL__', memberName: 'عرض عام للفريق' };
+        state.memberFilter = 'all';
+      } else {
+        const m = memberByCode.get(selected.toUpperCase());
+        if (!m) { showLoginError('العضو المختار غير موجود.'); return; }
+        state.session = { role: 'member', memberCode: m.code, memberName: m.name };
+        state.memberFilter = 'mine';
+      }
       state.activeTab = 'dashboard';
       state.statusFilter = 'all';
-      state.memberFilter = 'mine';
       state.searchQuery = '';
       state.reportScope = 'all';
+      document.getElementById('memberPinInput').value = '';
       saveState();
       renderApp();
-      showToast('مرحبًا أ. ' + member.name);
+      showToast('مرحبًا بك في لوحة عضو الفريق التنفيذي');
     });
 
-    document.getElementById('formSupervisor').addEventListener('submit', (e) => {
+    // Sector Chief submit (رئيس النطاق)
+    document.getElementById('formSectorChief').addEventListener('submit', (e) => {
       e.preventDefault();
-      const raw = normalizeDigits(document.getElementById('supervisorCodeInput').value).toUpperCase();
-      if (raw !== String(state.settings.supervisorCode || 'SUP2026').toUpperCase()) {
-        showLoginError('رمز مشرف القطاع غير صحيح.');
-        return;
-      }
-      state.session = { role: 'supervisor' };
+      const name = document.getElementById('sectorChiefSelect').value;
+      const code = normalizeDigits(document.getElementById('sectorChiefCodeInput').value).toUpperCase();
+      const expected = String(state.settings.sectorChiefCode || 'NTQ1448').toUpperCase();
+      if (!name) { showLoginError('يرجى اختيار اسم رئيس النطاق.'); return; }
+      if (code !== expected) { showLoginError('رمز دخول رئيس النطاق غير صحيح.'); return; }
+      state.session = { role: 'sector_chief', name: name };
       state.activeTab = 'dashboard';
       state.statusFilter = 'all';
       state.searchQuery = '';
       state.reportScope = 'all';
+      document.getElementById('sectorChiefCodeInput').value = '';
       saveState();
       renderApp();
-      showToast('مرحبًا بك في لوحة مشرف القطاع');
+      showToast('مرحبًا برئيس النطاق: ' + name);
     });
 
+    // Team Chair submit (د. غريب العضياني)
+    document.getElementById('formTeamChair').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const code = normalizeDigits(document.getElementById('teamChairCodeInput').value).toUpperCase();
+      const expected = String(state.settings.teamChairCode || 'GH1448').toUpperCase();
+      if (code !== expected) { showLoginError('رمز دخول رئيس الفريق التنفيذي غير صحيح.'); return; }
+      state.session = { role: 'team_chair', name: TEAM_CHAIR_NAME };
+      state.activeTab = 'thanks';
+      state.statusFilter = 'all';
+      state.searchQuery = '';
+      state.reportScope = 'all';
+      document.getElementById('teamChairCodeInput').value = '';
+      saveState();
+      renderApp();
+      showToast('مرحبًا بسعادة ' + TEAM_CHAIR_NAME);
+    });
+
+    // Admin Modal (Abdullah only)
+    const adminModal = document.getElementById('adminModal');
+    const adminErr = document.getElementById('adminLoginError');
+    document.getElementById('adminLoginOpenBtn').addEventListener('click', () => {
+      if (state.session && state.session.role === 'admin') {
+        state.activeTab = 'settings';
+        renderApp();
+        return;
+      }
+      adminErr.classList.add('hidden');
+      document.getElementById('adminCodeInput').value = '';
+      adminModal.classList.remove('hidden');
+      document.getElementById('adminCodeInput').focus();
+    });
+    document.getElementById('adminModalCancel').addEventListener('click', () => adminModal.classList.add('hidden'));
+    adminModal.addEventListener('click', (e) => { if (e.target.id === 'adminModal') adminModal.classList.add('hidden'); });
+    document.getElementById('formAdminLogin').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const code = normalizeDigits(document.getElementById('adminCodeInput').value).toUpperCase();
+      const expected = String(state.settings.adminCode || 'AKO-1448').toUpperCase();
+      if (code !== expected) {
+        adminErr.textContent = 'رمز مسؤول المنصة غير صحيح.';
+        adminErr.classList.remove('hidden');
+        return;
+      }
+      adminModal.classList.add('hidden');
+      state.session = { role: 'admin', name: 'عبدالله خالد العتيبي' };
+      state.activeTab = 'settings';
+      state.statusFilter = 'all';
+      state.searchQuery = '';
+      saveState();
+      renderApp();
+      showToast('مرحبًا بك في إدارة المنصة والإعدادات');
+    });
+
+    // Logout
     document.getElementById('logoutBtn').addEventListener('click', () => {
       state.session = null;
       saveState();
@@ -529,7 +857,7 @@
       showToast('تم تسجيل الخروج');
     });
 
-    // Phone modal listeners
+    // Phone modal
     document.getElementById('phoneModalCancel').addEventListener('click', closePhoneModal);
     document.getElementById('phoneModal').addEventListener('click', (e) => {
       if (e.target.id === 'phoneModal') closePhoneModal();
@@ -576,137 +904,169 @@
   // ====== MAIN RENDER ROUTER ======
   function renderApp() {
     updateClock();
-    updateSyncPill(state.apiUrl ? 'متصل سحابيًا' : 'وضع محلي', !!state.apiUrl);
+    renderGlobalProgress();
+    renderPublicThanksBoard();
 
-    const viewLogin = document.getElementById('viewLogin');
-    const viewPrincipal = document.getElementById('viewPrincipal');
-    const viewWorkspace = document.getElementById('viewWorkspace');
+    const vLogin = document.getElementById('viewLogin');
+    const vPrincipal = document.getElementById('viewPrincipal');
+    const vWorkspace = document.getElementById('viewWorkspace');
     const logoutBtn = document.getElementById('logoutBtn');
+    const adminBtn = document.getElementById('adminLoginOpenBtn');
 
     if (!state.session) {
-      viewLogin.classList.remove('hidden');
-      viewPrincipal.classList.add('hidden');
-      viewWorkspace.classList.add('hidden');
+      vLogin.classList.remove('hidden');
+      vPrincipal.classList.add('hidden');
+      vWorkspace.classList.add('hidden');
       logoutBtn.classList.add('hidden');
+      adminBtn.classList.remove('hidden');
       renderLastSchoolQuick();
       return;
     }
 
-    viewLogin.classList.add('hidden');
+    vLogin.classList.add('hidden');
     logoutBtn.classList.remove('hidden');
+    adminBtn.classList.toggle('hidden', state.session.role === 'admin');
 
     if (state.session.role === 'principal') {
-      viewPrincipal.classList.remove('hidden');
-      viewWorkspace.classList.add('hidden');
+      vPrincipal.classList.remove('hidden');
+      vWorkspace.classList.add('hidden');
       renderPrincipalView();
     } else {
-      viewPrincipal.classList.add('hidden');
-      viewWorkspace.classList.remove('hidden');
+      vPrincipal.classList.add('hidden');
+      vWorkspace.classList.remove('hidden');
       renderWorkspaceView();
     }
   }
 
-  // ====== 1) PRINCIPAL VIEW ======
+  // ====== 1) PRINCIPAL VIEW (Today's Entry + 21-Week MOE Riyadh Log) ======
   function renderPrincipalView() {
-    const container = document.getElementById('viewPrincipal');
-    const school = schoolById.get(state.session.schoolId.toUpperCase());
+    const school = schoolById.get(String(state.session.schoolId || '').toUpperCase());
     if (!school) { state.session = null; saveState(); renderApp(); return; }
 
     const today = getRiyadhDateStr();
     const st = computeSchoolStatus(school.id, today);
     const rec = st.rec || { absenceDone: false, absentCount: 0, absenceTime: '', closeDone: false, closeTime: '', notes: '' };
-    const badgeClass = st.color === 'green' ? 'badge-green' : (st.color === 'yellow' ? 'badge-yellow' : 'badge-red');
+    const badgeCls = st.color === 'green' ? 'badge-green' : (st.color === 'yellow' ? 'badge-yellow' : 'badge-red');
 
-    const days = getRecentSchoolDays(5);
-    const historyRows = days.map((d) => {
-      const ds = computeSchoolStatus(school.id, d);
-      const r = ds.rec;
-      const bc = ds.color === 'green' ? 'badge-green' : (ds.color === 'yellow' ? 'badge-yellow' : 'badge-red');
+    // Compute 21-week overall summary for this school
+    let semAbs = 0, semClose = 0, semFull = 0, semTotalAbsent = 0;
+    const elapsedDays = ALL_SCHOOL_DAYS.filter((d) => d <= today);
+    const denomDays = Math.max(elapsedDays.length, 1);
+    ALL_SCHOOL_DAYS.forEach((d) => {
+      const r = getRecord(d, school.id);
+      if (r && r.absenceDone) { semAbs++; semTotalAbsent += Number(r.absentCount || 0); }
+      if (r && r.closeDone) semClose++;
+      if (r && r.absenceDone && r.closeDone) semFull++;
+    });
+
+    const selectedWeek = CALENDAR_WEEKS.find((w) => w.num === state.principalWeekNum) || CALENDAR_WEEKS[0];
+    const weekOptions = CALENDAR_WEEKS.map((w) =>
+      '<option value="' + w.num + '" ' + (w.num === selectedWeek.num ? 'selected' : '') + '>' +
+        'الأسبوع ' + w.num + ' — ' + w.term + ' (' + formatShortDate(w.start) + ' إلى ' + formatShortDate(w.end) + ')' +
+      '</option>'
+    ).join('');
+
+    const weekRows = selectedWeek.days.map((d) => {
+      const r = getRecord(d, school.id);
+      const s = computeSchoolStatus(school.id, d);
+      const b = s.color === 'green' ? 'badge-green' : (s.color === 'yellow' ? 'badge-yellow' : 'badge-red');
+      const isFuture = d > today;
       return '<tr>' +
-        '<td class="num">' + d + '</td>' +
-        '<td>' + (r && r.absenceDone ? ('نعم (' + formatTimeArabic(r.absenceTime) + ')') : 'لا') + '</td>' +
-        '<td class="num">' + (r && r.absenceDone ? r.absentCount : '—') + '</td>' +
-        '<td>' + (r && r.closeDone ? ('نعم (' + formatTimeArabic(r.closeTime) + ')') : 'لا') + '</td>' +
-        '<td><span class="status-badge ' + bc + '">' + ds.label + '</span></td>' +
-        '</tr>';
+        '<td class="text-right">' + escapeHtml(getShortDayName(d)) + ' <span class="num" style="font-size:0.9rem;color:var(--text-muted);">(' + d + ')</span></td>' +
+        '<td>' + (r && r.absenceDone ? '✅ ' + formatTimeArabic(r.absenceTime) : (isFuture ? '—' : '❌')) + '</td>' +
+        '<td class="num">' + (r && r.absenceDone ? Number(r.absentCount || 0) : '—') + '</td>' +
+        '<td>' + (r && r.closeDone ? '✅ ' + formatTimeArabic(r.closeTime) : (isFuture ? '—' : '❌')) + '</td>' +
+        '<td>' + (isFuture ? '<span style="color:var(--text-muted);font-weight:700;">قادم</span>' : '<span class="status-badge ' + b + '">' + s.label + '</span>') + '</td>' +
+      '</tr>';
     }).join('');
 
-    container.innerHTML =
+    const el = document.getElementById('viewPrincipal');
+    el.innerHTML =
       '<div class="hero-card">' +
         '<div class="hero-top">' +
           '<div>' +
             '<h2 class="hero-title">' + escapeHtml(school.name) + '</h2>' +
-            '<p class="hero-sub">الرقم الوزاري: <span class="num">' + escapeHtml(school.id) + '</span> &nbsp;|&nbsp; ' + escapeHtml(school.stage) + ' (' + escapeHtml(school.gender) + ')<br>عضو الفريق التنفيذي: ' + escapeHtml(school.member) + '</p>' +
+            '<p class="hero-sub">الرقم الوزاري: <strong class="num">' + escapeHtml(school.id) + '</strong> &nbsp;|&nbsp; ' +
+              escapeHtml(school.stage) + ' (' + escapeHtml(school.gender) + ') &nbsp;|&nbsp; عضو الفريق: ' + escapeHtml(school.member) + '</p>' +
           '</div>' +
           '<div class="clock-box">' +
             '<div class="clock-time" id="heroClock">' + formatTimeArabic(getRiyadhParts().timeStr) + '</div>' +
             '<div class="clock-date">' + getArabicDateLabel(today) + '</div>' +
           '</div>' +
         '</div>' +
-        '<div style="margin-top:12px;display:flex;flex-wrap:wrap;gap:8px;align-items:center;">' +
-          '<span class="status-badge ' + badgeClass + '">حالة اليوم: ' + st.label + '</span>' +
-          '<span style="font-size:0.84rem;color:#e2e8f0;">موعد التثبيت: ' + formatTimeArabic(state.settings.absenceDeadline) + ' &nbsp;|&nbsp; موعد الإغلاق: ' + formatTimeArabic(state.settings.closeDeadline) + '</span>' +
-        '</div>' +
       '</div>' +
 
-      '<div class="principal-grid">' +
-        '<div class="glass-card">' +
-          '<h3 style="margin:0 0 12px;color:var(--navy-900);">أولًا: تثبيت الغياب اليومي</h3>' +
-          (rec.absenceDone
-            ? '<div class="done-stamp"><span>✅ تم تثبيت الغياب اليوم</span><span class="num">' + formatTimeArabic(rec.absenceTime) + '</span></div>'
-            : '') +
+      '<div class="glass-card" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">' +
+        '<div style="font-size:1.05rem;"><strong>حالة المدرسة اليوم:</strong> <span class="status-badge ' + badgeCls + '">' + st.label + '</span></div>' +
+        '<button type="button" id="btnPrincipalSwitch" class="btn btn-outline btn-sm">تغيير المدرسة</button>' +
+      '</div>' +
+
+      '<div class="action-panels">' +
+        '<div class="action-card ' + (rec.absenceDone ? 'done' : '') + '">' +
+          '<h3>1️⃣ تثبيت الغياب اليومي</h3>' +
+          '<span class="deadline-tag">الموعد المستهدف: قبل ' + formatTimeArabic(state.settings.absenceDeadline) + '</span>' +
           '<div class="form-group">' +
             '<label class="form-label" for="absentCountInput">عدد الطلاب / الطالبات الغائبين اليوم</label>' +
-            '<div class="counter-row">' +
-              '<button type="button" class="counter-btn" id="btnMinus" aria-label="إنقاص">−</button>' +
-              '<input id="absentCountInput" class="form-input counter-input" type="number" min="0" max="2000" inputmode="numeric" value="' + Number(rec.absentCount || 0) + '">' +
-              '<button type="button" class="counter-btn" id="btnPlus" aria-label="زيادة">+</button>' +
-            '</div>' +
+            '<input id="absentCountInput" class="form-input num" type="number" inputmode="numeric" min="0" value="' + Number(rec.absentCount || 0) + '">' +
           '</div>' +
           '<div class="form-group">' +
-            '<label class="form-label" for="principalNotesInput">ملاحظات اختيارية (مثل تعطل النظام أو تعليق الدراسة)</label>' +
-            '<textarea id="principalNotesInput" class="form-textarea" placeholder="اكتب أي ملاحظة إن وجدت...">' + escapeHtml(rec.notes || '') + '</textarea>' +
+            '<label class="form-label" for="principalNotesInput">ملاحظات (اختياري)</label>' +
+            '<input id="principalNotesInput" class="form-input" type="text" placeholder="مثال: تعطل مؤقت في نظام نور أو لا يوجد غياب" value="' + escapeHtml(rec.notes || '') + '">' +
           '</div>' +
-          '<button type="button" id="btnRecordAbsence" class="btn btn-primary btn-block big-action-btn">' +
-            (rec.absenceDone ? '🔄 تحديث بيانات تثبيت الغياب' : '✅ تم تثبيت الغياب') +
+          '<button type="button" id="btnConfirmAbsence" class="btn btn-green btn-block">' +
+            (rec.absenceDone ? '✅ تحديث تثبيت الغياب (' + formatTimeArabic(rec.absenceTime) + ')' : '✅ تأكيد تثبيت الغياب الآن') +
           '</button>' +
         '</div>' +
 
-        '<div class="glass-card" style="display:flex;flex-direction:column;justify-content:space-between;">' +
-          '<div>' +
-            '<h3 style="margin:0 0 12px;color:var(--navy-900);">ثانيًا: إغلاق اليوم الدراسي</h3>' +
-            '<p style="margin:0 0 14px;color:var(--text-muted);font-size:0.92rem;line-height:1.6;">يُضغط هذا الزر بعد التأكد من إغلاق اليوم الدراسي في نظام نور ومنصة مدرستي قبل الساعة ' + formatTimeArabic(state.settings.closeDeadline) + '.</p>' +
-            (rec.closeDone
-              ? '<div class="done-stamp"><span>✅ تم إغلاق اليوم الدراسي</span><span class="num">' + formatTimeArabic(rec.closeTime) + '</span></div>'
-              : '<div style="background:var(--yellow-bg);border:1px solid var(--yellow-border);color:var(--yellow-text);border-radius:12px;padding:12px;font-weight:700;margin-bottom:14px;">⏳ لم يتم إغلاق اليوم الدراسي بعد</div>') +
-          '</div>' +
-          '<button type="button" id="btnCloseDay" class="btn btn-green btn-block big-action-btn">' +
-            (rec.closeDone ? '✅ تم إغلاق اليوم الدراسي (تحديث الوقت)' : '🔒 تم إغلاق اليوم الدراسي') +
+        '<div class="action-card ' + (rec.closeDone ? 'done' : '') + '">' +
+          '<h3>2️⃣ إغلاق اليوم الدراسي</h3>' +
+          '<span class="deadline-tag">الموعد المستهدف: قبل ' + formatTimeArabic(state.settings.closeDeadline) + '</span>' +
+          '<p style="color:var(--text-muted);font-size:1rem;font-weight:500;line-height:1.7;margin:0 0 18px;">' +
+            'بعد التأكد من رصد جميع الحصص وتثبيت الغياب في نظام نور ومنصة مدرستي، اضغط الزر أدناه لتوثيق إغلاق اليوم الدراسي.' +
+          '</p>' +
+          '<button type="button" id="btnCloseDay" class="btn btn-primary btn-block">' +
+            (rec.closeDone ? '🔒 تم إغلاق اليوم (' + formatTimeArabic(rec.closeTime) + ') — إعادة التحديث' : '🔒 تأكيد إغلاق اليوم الدراسي') +
           '</button>' +
         '</div>' +
       '</div>' +
 
-      '<div class="glass-card" style="margin-top:16px;">' +
-        '<h3 style="margin:0 0 12px;color:var(--navy-900);">سجل المدرسة خلال آخر 5 أيام دراسية</h3>' +
+      '<div class="glass-card">' +
+        '<h3 class="section-title">' +
+          '<span>📅 سجل المدرسة — التقويم الدراسي (21 أسبوعًا)</span>' +
+          '<span class="status-badge badge-green num">التزام مكتمل: ' + semFull + ' يوم</span>' +
+        '</h3>' +
+        '<div class="kpi-grid">' +
+          '<div class="kpi-card kpi-gold"><div class="kpi-value num">21</div><div class="kpi-label">إجمالي الأسابيع الدراسية</div></div>' +
+          '<div class="kpi-card kpi-green"><div class="kpi-value num">' + semAbs + '</div><div class="kpi-label">أيام تثبيت الغياب</div></div>' +
+          '<div class="kpi-card kpi-green"><div class="kpi-value num">' + semClose + '</div><div class="kpi-label">أيام إغلاق اليوم</div></div>' +
+          '<div class="kpi-card"><div class="kpi-value num">' + Math.round(((semAbs + semClose) / (denomDays * 2)) * 100) + '%</div><div class="kpi-label">نسبة الالتزام حتى اليوم</div></div>' +
+        '</div>' +
+        '<div class="form-group">' +
+          '<label class="form-label" for="principalWeekSelect">اختر الأسبوع الدراسي (حسب تقويم وزارة التعليم — تعليم الرياض 1448–1449هـ)</label>' +
+          '<select id="principalWeekSelect" class="form-select">' + weekOptions + '</select>' +
+        '</div>' +
+        (selectedWeek.note ? '<div class="cal-note">ℹ️ ' + escapeHtml(selectedWeek.note) + '</div>' : '') +
         '<div class="table-wrap">' +
           '<table class="data-table">' +
-            '<thead><tr><th>التاريخ</th><th>تثبيت الغياب</th><th>عدد الغائبين</th><th>إغلاق اليوم</th><th>الحالة</th></tr></thead>' +
-            '<tbody>' + historyRows + '</tbody>' +
+            '<thead><tr><th>اليوم والتاريخ</th><th>تثبيت الغياب</th><th>عدد الغائبين</th><th>إغلاق اليوم</th><th>الحالة</th></tr></thead>' +
+            '<tbody>' + weekRows + '</tbody>' +
           '</table>' +
         '</div>' +
       '</div>';
 
-    const countInput = document.getElementById('absentCountInput');
-    document.getElementById('btnMinus').addEventListener('click', () => {
-      const v = Math.max(0, (parseInt(countInput.value, 10) || 0) - 1);
-      countInput.value = v;
-    });
-    document.getElementById('btnPlus').addEventListener('click', () => {
-      const v = Math.min(2000, (parseInt(countInput.value, 10) || 0) + 1);
-      countInput.value = v;
+    document.getElementById('btnPrincipalSwitch').addEventListener('click', () => {
+      state.session = null;
+      saveState();
+      renderApp();
     });
 
-    document.getElementById('btnRecordAbsence').addEventListener('click', async () => {
+    document.getElementById('principalWeekSelect').addEventListener('change', (e) => {
+      state.principalWeekNum = parseInt(e.target.value, 10) || 1;
+      renderPrincipalView();
+    });
+
+    const countInput = document.getElementById('absentCountInput');
+    document.getElementById('btnConfirmAbsence').addEventListener('click', async () => {
       const now = getRiyadhParts();
       const count = Math.max(0, parseInt(normalizeDigits(countInput.value), 10) || 0);
       const notes = document.getElementById('principalNotesInput').value.trim();
@@ -723,8 +1083,8 @@
       };
       state.records[today][school.id] = updated;
       saveState();
-      renderPrincipalView();
-      showToast('تم حفظ تثبيت الغياب بنجاح الساعة ' + formatTimeArabic(now.timeStr));
+      renderApp();
+      showToast('تم حفظ تثبيت الغياب بنجاح');
       await postToCloud({
         action: 'saveRecord',
         date: today,
@@ -755,8 +1115,8 @@
       };
       state.records[today][school.id] = updated;
       saveState();
-      renderPrincipalView();
-      showToast('تم إغلاق اليوم الدراسي بنجاح الساعة ' + formatTimeArabic(now.timeStr));
+      renderApp();
+      showToast('تم إغلاق اليوم الدراسي بنجاح');
       await postToCloud({
         action: 'saveRecord',
         date: today,
@@ -771,26 +1131,38 @@
     });
   }
 
-  // ====== 2) MEMBER & SUPERVISOR WORKSPACE ======
+  // ====== 2) WORKSPACE SHELL (Member / Sector Chief / Team Chair / Admin) ======
   function getOwnSchools() {
-    if (state.session && state.session.role === 'member') {
+    if (state.session && state.session.role === 'member' && state.session.memberCode !== '__ALL__') {
       return schoolsByMember.get(state.session.memberCode.toUpperCase()) || [];
     }
     return DATA.schools;
   }
 
   function getScopeTitle() {
-    if (state.session.role === 'member') {
+    const r = state.session.role;
+    if (r === 'member') {
+      if (state.session.memberCode === '__ALL__') return 'لوحة أعضاء الفريق التنفيذي — عرض جميع الأعضاء والمدارس';
       const m = memberByCode.get(state.session.memberCode.toUpperCase());
       return m ? ('لوحة عضو الفريق: ' + m.name) : 'لوحة عضو الفريق';
     }
-    return 'لوحة مشرف القطاع (الرئيس) — جميع الأعضاء والمدارس';
+    if (r === 'sector_chief') return 'لوحة رئيس النطاق: ' + (state.session.name || '');
+    if (r === 'team_chair') return TEAM_CHAIR_TITLE + ' — ' + TEAM_CHAIR_NAME;
+    if (r === 'admin') return 'إدارة منصة رصد — عبدالله خالد العتيبي';
+    return 'منصة رصد';
   }
 
   function renderWorkspaceView() {
-    const isSup = state.session.role === 'supervisor';
+    const role = state.session.role;
+    const isAdmin = role === 'admin';
+    const isChair = role === 'team_chair';
+    const isMember = role === 'member';
     const ownSchools = getOwnSchools();
     const today = getRiyadhDateStr();
+
+    // Enforce settings access ONLY for Admin
+    if (state.activeTab === 'settings' && !isAdmin) state.activeTab = 'dashboard';
+    if (state.activeTab === 'thanks' && !isChair) state.activeTab = 'dashboard';
 
     document.getElementById('workspaceHero').innerHTML =
       '<div class="hero-card">' +
@@ -798,9 +1170,9 @@
           '<div>' +
             '<h2 class="hero-title">' + escapeHtml(getScopeTitle()) + '</h2>' +
             '<p class="hero-sub">' +
-              (isSup
-                ? ('إجمالي <span class="num">' + DATA.members.length + '</span> عضوًا و <span class="num">' + DATA.schools.length + '</span> مدرسة &nbsp;|&nbsp; ')
-                : ('مدارسك: <span class="num">' + ownSchools.length + '</span> • القطاع: <span class="num">' + DATA.members.length + '</span> عضوًا / <span class="num">' + DATA.schools.length + '</span> مدرسة &nbsp;|&nbsp; ')) +
+              (isMember && state.session.memberCode !== '__ALL__'
+                ? ('مدارسك: <span class="num">' + ownSchools.length + '</span> • القطاع: <span class="num">' + DATA.members.length + '</span> عضوًا / <span class="num">' + DATA.schools.length + '</span> مدرسة &nbsp;|&nbsp; ')
+                : ('إجمالي <span class="num">' + DATA.members.length + '</span> عضوًا و <span class="num">' + DATA.schools.length + '</span> مدرسة &nbsp;|&nbsp; ')) +
               'التثبيت: ' + formatTimeArabic(state.settings.absenceDeadline) + ' &nbsp;|&nbsp; الإغلاق: ' + formatTimeArabic(state.settings.closeDeadline) +
             '</p>' +
           '</div>' +
@@ -811,11 +1183,14 @@
         '</div>' +
       '</div>';
 
-    const tabs = [
-      { id: 'dashboard', label: isSup ? '🛡️ لوحة القطاع اليومية' : '📋 المتابعة اليومية' },
-      { id: 'reports', label: '🏆 التقارير ولوحة الشرف' },
-      { id: 'settings', label: '⚙️ الإعدادات والربط السحابي' }
-    ];
+    const tabs = [];
+    if (isChair) tabs.push({ id: 'thanks', label: '🏅 شكر وتقدير للمدارس المنجزة' });
+    if (isAdmin) tabs.push({ id: 'settings', label: '⚙️ الإعدادات والربط السحابي' });
+    tabs.push({ id: 'dashboard', label: isMember ? '📋 المتابعة اليومية' : '🛡️ متابعة القطاع اليومية' });
+    tabs.push({ id: 'reports', label: '🏆 التقارير (21 أسبوعًا) ولوحة الشرف' });
+
+    if (!tabs.some((t) => t.id === state.activeTab)) state.activeTab = tabs[0].id;
+
     document.getElementById('workspaceTabs').innerHTML = tabs.map((t) =>
       '<button type="button" class="nav-tab ' + (state.activeTab === t.id ? 'active' : '') + '" data-tab="' + t.id + '">' + t.label + '</button>'
     ).join('');
@@ -828,396 +1203,266 @@
     });
 
     const body = document.getElementById('workspaceBody');
-    if (state.activeTab === 'dashboard') {
-      if (isSup) renderSupervisorDashboard(body);
-      else renderMemberDashboard(body);
+    if (state.activeTab === 'thanks' && isChair) {
+      renderTeamChairThanksView(body);
+    } else if (state.activeTab === 'settings' && isAdmin) {
+      renderSettingsView(body);
     } else if (state.activeTab === 'reports') {
       renderReportsView(body);
     } else {
-      renderSettingsView(body);
+      if (isMember) renderMemberDashboard(body);
+      else renderSectorDashboard(body);
     }
   }
 
   function summarizeSchools(schools, dateStr) {
-    let green = 0, yellow = 0, red = 0, absentTotal = 0;
+    let green = 0, yellow = 0, red = 0, absDone = 0, closeDone = 0, absentTotal = 0;
     const items = schools.map((s) => {
       const st = computeSchoolStatus(s.id, dateStr);
       if (st.color === 'green') green++;
       else if (st.color === 'yellow') yellow++;
       else red++;
-      if (st.rec && st.rec.absenceDone) absentTotal += Number(st.rec.absentCount || 0);
+      if (st.rec && st.rec.absenceDone) { absDone++; absentTotal += Number(st.rec.absentCount || 0); }
+      if (st.rec && st.rec.closeDone) closeDone++;
       return { school: s, status: st };
     });
     const pct = schools.length ? Math.round(((green + yellow * 0.5) / schools.length) * 100) : 0;
-    return { total: schools.length, green, yellow, red, absentTotal, pct, items };
+    return { total: schools.length, green, yellow, red, absDone, closeDone, absentTotal, pct, items };
   }
 
   function computeMembersDailyRanking(dateStr) {
     return DATA.members.map((m) => {
       const mschools = schoolsByMember.get(m.code.toUpperCase()) || [];
-      const sum = summarizeSchools(mschools, dateStr);
-      return { member: m, sum: sum };
+      return { member: m, sum: summarizeSchools(mschools, dateStr) };
     }).sort((a, b) => b.sum.pct - a.sum.pct || b.sum.green - a.sum.green || a.member.name.localeCompare(b.member.name, 'ar'));
-  }
-
-  function renderMembersRankingCard(dateStr, ownCode, isMemberView) {
-    const ranking = computeMembersDailyRanking(dateStr);
-    const rows = ranking.map((row, idx) => {
-      const m = row.member;
-      const s = row.sum;
-      const isOwn = ownCode && m.code.toUpperCase() === ownCode.toUpperCase();
-      const bc = s.pct >= 85 ? 'badge-green' : (s.pct >= 50 ? 'badge-yellow' : 'badge-red');
-      return '<tr class="' + (isOwn ? 'member-own-row' : '') + '">' +
-        '<td class="num">' + (idx + 1) + '</td>' +
-        '<td class="text-right">' + escapeHtml(m.name) + (isOwn ? ' <span class="status-badge badge-green" style="font-size:0.7rem;">أنت</span>' : '') + '</td>' +
-        '<td class="num">' + s.total + '</td>' +
-        '<td class="num" style="color:var(--green-text);font-weight:700;">' + s.green + '</td>' +
-        '<td class="num" style="color:var(--yellow-text);font-weight:700;">' + s.yellow + '</td>' +
-        '<td class="num" style="color:var(--red-text);font-weight:700;">' + s.red + '</td>' +
-        '<td><span class="status-badge ' + bc + ' num">' + s.pct + '%</span></td>' +
-        '<td><button type="button" class="btn btn-outline btn-sm btn-jump-member" data-jump-member="' + m.code + '">عرض</button></td>' +
-      '</tr>';
-    }).join('');
-
-    return '<div class="glass-card" style="margin-top:16px;">' +
-      '<details class="ranking-details" open>' +
-        '<summary>' +
-          '<span>📊 ترتيب أعضاء الفريق التنفيذي حسب الالتزام اليومي (<span class="num">' + DATA.members.length + '</span> عضوًا)</span>' +
-          '<span style="font-size:0.82rem;color:var(--text-muted);">اضغط للطي / العرض</span>' +
-        '</summary>' +
-        '<div class="table-wrap" style="margin-top:12px;">' +
-          '<table class="data-table">' +
-            '<thead><tr><th>الترتيب</th><th>عضو الفريق التنفيذي</th><th>المدارس</th><th>مكتمل</th><th>بانتظار الإغلاق</th><th>متأخر</th><th>الالتزام</th><th>استعراض</th></tr></thead>' +
-            '<tbody>' + rows + '</tbody>' +
-          '</table>' +
-        '</div>' +
-      '</details>' +
-    '</div>';
-  }
-
-  function renderKpiStrip(sum) {
-    return '<div class="kpi-grid">' +
-      '<div class="kpi-card"><div class="kpi-val">' + sum.total + '</div><div class="kpi-lbl">إجمالي المدارس</div></div>' +
-      '<div class="kpi-card green"><div class="kpi-val">' + sum.green + '</div><div class="kpi-lbl">مكتمل (أخضر)</div></div>' +
-      '<div class="kpi-card yellow"><div class="kpi-val">' + sum.yellow + '</div><div class="kpi-lbl">بانتظار الإغلاق (أصفر)</div></div>' +
-      '<div class="kpi-card red"><div class="kpi-val">' + sum.red + '</div><div class="kpi-lbl">متأخر / لم يبدأ (أحمر)</div></div>' +
-      '<div class="kpi-card gold"><div class="kpi-val">' + sum.pct + '%</div><div class="kpi-lbl">نسبة الالتزام اليومي</div></div>' +
-    '</div>';
   }
 
   function renderSchoolCardHtml(item, dateStr, showMemberName) {
     const s = item.school;
     const st = item.status;
-    const r = st.rec;
+    const rec = st.rec;
     const badgeCls = st.color === 'green' ? 'badge-green' : (st.color === 'yellow' ? 'badge-yellow' : 'badge-red');
-    const waUrl = buildWhatsAppUrl(s, st, dateStr);
-    const hasPhone = !!state.phones[s.id];
-
-    return '<article class="school-card status-' + st.color + '">' +
+    const waUrl = buildWhatsAppUrl(s, dateStr);
+    const phone = state.phones[s.id] || '';
+    return '<div class="school-card status-' + st.color + '">' +
       '<div class="school-head">' +
         '<div>' +
-          '<h3 class="school-name">' + escapeHtml(s.name) + '</h3>' +
-          '<div class="school-meta"><span class="num">' + escapeHtml(s.id) + '</span> • ' + escapeHtml(s.stage) + ' • ' + escapeHtml(s.gender) + (showMemberName ? (' • ' + escapeHtml(s.member)) : '') + '</div>' +
+          '<h4 class="school-name">' + escapeHtml(s.name) + '</h4>' +
+          '<div class="school-meta">' +
+            '<span class="num">' + escapeHtml(s.id) + '</span> • ' + escapeHtml(s.stage) + ' • ' + escapeHtml(s.gender) +
+            (showMemberName ? (' • ' + escapeHtml(s.member)) : '') +
+          '</div>' +
         '</div>' +
         '<span class="status-badge ' + badgeCls + '">' + st.label + '</span>' +
       '</div>' +
-      '<div class="school-details">' +
-        '<div>تثبيت الغياب: <strong>' + (r && r.absenceDone ? formatTimeArabic(r.absenceTime) : 'لم يُثبَّت') + '</strong></div>' +
-        '<div>عدد الغائبين: <strong class="num">' + (r && r.absenceDone ? r.absentCount : '—') + '</strong></div>' +
-        '<div>إغلاق اليوم: <strong>' + (r && r.closeDone ? formatTimeArabic(r.closeTime) : 'لم يُغلق') + '</strong></div>' +
-        '<div>الحالة: <strong>' + st.subLabel + '</strong></div>' +
+      '<div class="school-times">' +
+        '<div><span>تثبيت الغياب</span><strong>' + (rec && rec.absenceDone ? ('✅ ' + formatTimeArabic(rec.absenceTime) + ' (<span class="num">' + Number(rec.absentCount || 0) + '</span>)') : '❌ لم يُثبّت') + '</strong></div>' +
+        '<div><span>إغلاق اليوم</span><strong>' + (rec && rec.closeDone ? ('🔒 ' + formatTimeArabic(rec.closeTime)) : '❌ لم يُغلق') + '</strong></div>' +
       '</div>' +
-      (r && r.notes ? '<div class="school-note">ملاحظة: ' + escapeHtml(r.notes) + '</div>' : '') +
+      (rec && rec.notes ? '<div style="font-size:0.94rem;color:var(--navy-900);background:#edf5ff;padding:8px 10px;border-radius:8px;font-weight:700;">📝 ' + escapeHtml(rec.notes) + '</div>' : '') +
       '<div class="school-actions">' +
-        (st.color !== 'green'
-          ? '<a class="btn btn-wa" href="' + waUrl + '" target="_blank" rel="noopener">💬 تذكير واتساب</a>'
-          : '') +
-        '<button type="button" class="btn btn-outline btn-sm btn-edit-phone" data-school-id="' + escapeHtml(s.id) + '">' +
-          (hasPhone ? '📱 تعديل الجوال' : '📱 إضافة جوال') +
-        '</button>' +
+        '<a class="btn btn-wa btn-sm" style="flex:1;" href="' + waUrl + '" target="_blank" rel="noopener">💬 تذكير واتساب</a>' +
+        '<button type="button" class="btn btn-outline btn-sm btn-edit-phone" data-school-id="' + escapeHtml(s.id) + '">' + (phone ? '📞 تعديل الرقم' : '📞 إضافة رقم') + '</button>' +
       '</div>' +
-    '</article>';
-  }
-
-  function renderMemberAccordionHtml(filteredSchools, dateStr, q) {
-    const byMember = new Map();
-    filteredSchools.forEach((s) => {
-      if (!byMember.has(s.memberCode)) byMember.set(s.memberCode, []);
-      byMember.get(s.memberCode).push(s);
-    });
-
-    const cards = DATA.members
-      .filter((m) => byMember.has(m.code))
-      .map((m) => {
-        const mschools = byMember.get(m.code);
-        const msum = summarizeSchools(mschools, dateStr);
-        const isOpen = state.expandedMembers.has(m.code) || !!q;
-        const gW = msum.total ? (msum.green / msum.total) * 100 : 0;
-        const yW = msum.total ? (msum.yellow / msum.total) * 100 : 0;
-        const rW = Math.max(0, 100 - gW - yW);
-        return '<div class="member-row-card">' +
-          '<button type="button" class="member-row-head" data-member-toggle="' + m.code + '">' +
-            '<div>' +
-              '<strong style="font-size:1rem;color:var(--navy-900);">' + escapeHtml(m.name) + '</strong>' +
-              '<div style="font-size:0.82rem;color:var(--text-muted);margin-top:2px;">الرمز: <span class="num">' + m.code + '</span> • المدارس: <span class="num">' + msum.total + '</span> • مكتمل: <span class="num" style="color:var(--green-text);font-weight:700;">' + msum.green + '</span> • بانتظار الإغلاق: <span class="num" style="color:var(--yellow-text);font-weight:700;">' + msum.yellow + '</span> • متأخر: <span class="num" style="color:var(--red-text);font-weight:700;">' + msum.red + '</span></div>' +
-            '</div>' +
-            '<div style="display:flex;align-items:center;gap:10px;">' +
-              '<div class="progress-bar">' +
-                '<div class="prog-green" style="width:' + gW + '%"></div>' +
-                '<div class="prog-yellow" style="width:' + yW + '%"></div>' +
-                '<div class="prog-red" style="width:' + rW + '%"></div>' +
-              '</div>' +
-              '<strong class="num" style="min-width:42px;color:var(--navy-900);">' + msum.pct + '%</strong>' +
-              '<span>' + (isOpen ? '▲' : '▼') + '</span>' +
-            '</div>' +
-          '</button>' +
-          (isOpen
-            ? '<div class="member-row-body"><div class="schools-grid" style="margin-top:12px;">' +
-                msum.items.map((it) => renderSchoolCardHtml(it, dateStr, false)).join('') +
-              '</div></div>'
-            : '') +
-        '</div>';
-      }).join('');
-
-    return '<div class="member-accordion">' +
-      (cards || '<div class="glass-card" style="text-align:center;color:var(--text-muted);">لا توجد نتائج مطابقة للبحث أو التصفية.</div>') +
     '</div>';
   }
 
-  // ====== MEMBER DASHBOARD (Sees own schools by default + ALL 42 members / 405 schools + Ranking) ======
+  // ====== MEMBER DASHBOARD ======
   function renderMemberDashboard(container) {
-    const ownCode = state.session.memberCode.toUpperCase();
-    const ownSchools = schoolsByMember.get(ownCode) || [];
-    const q = normalizeDigits(state.searchQuery).toLowerCase();
+    const dateStr = state.selectedDate;
+    const isAllMode = state.session.memberCode === '__ALL__';
+    const ownCode = isAllMode ? '' : state.session.memberCode.toUpperCase();
+    const ownSchools = getOwnSchools();
 
-    // Determine base schools from memberFilter (unless quick search is active, which searches across all 405 schools!)
-    let baseSchools = ownSchools;
-    let isAllView = false;
-    let activeTitle = 'مدارسي';
-
-    if (q) {
-      baseSchools = DATA.schools;
-      isAllView = false;
-      activeTitle = 'نتائج البحث في جميع مدارس القطاع';
-    } else if (state.memberFilter === 'all') {
-      baseSchools = DATA.schools;
-      isAllView = true;
-      activeTitle = 'جميع الأعضاء والمدارس';
+    let scopeSchools = ownSchools;
+    let scopeLabel = isAllMode ? 'جميع أعضاء الفريق (405 مدرسة)' : ('مدارسي (' + ownSchools.length + ' مدرسة)');
+    if (state.memberFilter === 'all' || isAllMode) {
+      scopeSchools = DATA.schools;
+      scopeLabel = 'جميع أعضاء الفريق (' + DATA.schools.length + ' مدرسة)';
     } else if (state.memberFilter !== 'mine') {
-      baseSchools = schoolsByMember.get(state.memberFilter.toUpperCase()) || [];
-      const mObj = memberByCode.get(state.memberFilter.toUpperCase());
-      activeTitle = mObj ? ('مدارس: ' + mObj.name) : 'مدارس العضو';
+      const m = memberByCode.get(state.memberFilter.toUpperCase());
+      if (m) {
+        scopeSchools = schoolsByMember.get(m.code.toUpperCase()) || [];
+        scopeLabel = 'مدارس أ. ' + m.name + ' (' + scopeSchools.length + ' مدرسة)';
+      }
     }
 
-    const baseSum = summarizeSchools(baseSchools, state.selectedDate);
+    const sum = summarizeSchools(scopeSchools, dateStr);
+    const allRanking = computeMembersDailyRanking(dateStr);
 
-    // Filter schools by quick search, gender, stage, status
-    const filteredSchools = baseSchools.filter((s) => {
-      if (state.genderFilter !== 'all' && s.gender !== state.genderFilter) return false;
-      if (state.stageFilter !== 'all' && s.stage !== state.stageFilter) return false;
-      if (q) {
-        const hay = (s.id + ' ' + s.name + ' ' + s.member + ' ' + s.memberCode).toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-      if (state.statusFilter !== 'all') {
-        const st = computeSchoolStatus(s.id, state.selectedDate);
-        if (st.color !== state.statusFilter) return false;
-      }
+    const q = normalizeDigits(state.searchQuery).toLowerCase();
+    const filtered = sum.items.filter((x) => {
+      if (state.statusFilter !== 'all' && x.status.color !== state.statusFilter) return false;
+      if (state.genderFilter !== 'all' && x.school.gender !== state.genderFilter) return false;
+      if (state.stageFilter !== 'all' && x.school.stage !== state.stageFilter) return false;
+      if (q && !(x.school.id + ' ' + x.school.name + ' ' + x.school.member).toLowerCase().includes(q)) return false;
       return true;
     });
 
     const memberOptions =
-      '<option value="mine"' + (state.memberFilter === 'mine' ? ' selected' : '') + '>مدارسي (' + ownSchools.length + ' مدرسة)</option>' +
-      '<option value="all"' + (state.memberFilter === 'all' ? ' selected' : '') + '>جميع الأعضاء (' + DATA.members.length + ' عضوًا — ' + DATA.schools.length + ' مدرسة)</option>' +
+      (!isAllMode ? '<option value="mine" ' + (state.memberFilter === 'mine' ? 'selected' : '') + '>مدارسي فقط (' + ownSchools.length + ' مدرسة)</option>' : '') +
+      '<option value="all" ' + ((state.memberFilter === 'all' || isAllMode) ? 'selected' : '') + '>جميع الأعضاء (' + DATA.schools.length + ' مدرسة)</option>' +
       DATA.members.map((m) =>
-        '<option value="' + escapeHtml(m.code) + '"' + (state.memberFilter === m.code ? ' selected' : '') + '>' + escapeHtml(m.name) + ' (' + m.schoolCount + ' مدرسة)</option>'
+        '<option value="' + escapeHtml(m.code) + '" ' + (state.memberFilter === m.code ? 'selected' : '') + '>' +
+          escapeHtml(m.name) + ' (' + m.schoolCount + ' مدرسة)' +
+        '</option>'
       ).join('');
 
-    let mainListHtml = '';
-    if (isAllView) {
-      mainListHtml = renderMemberAccordionHtml(filteredSchools, state.selectedDate, q);
-    } else {
-      const fSum = summarizeSchools(filteredSchools, state.selectedDate);
-      mainListHtml = fSum.items.length
-        ? '<div class="schools-grid">' + fSum.items.map((it) => renderSchoolCardHtml(it, state.selectedDate, !!q)).join('') + '</div>'
-        : '<div class="glass-card" style="text-align:center;color:var(--text-muted);">لا توجد مدارس مطابقة للبحث أو التصفية المختارة.</div>';
-    }
+    const rankingRows = allRanking.map((r, idx) => {
+      const isMe = ownCode && r.member.code.toUpperCase() === ownCode;
+      return '<tr class="' + (isMe ? 'member-own-row' : '') + '">' +
+        '<td class="num">' + (idx + 1) + '</td>' +
+        '<td class="text-right">' + escapeHtml(r.member.name) + (isMe ? ' ⭐' : '') + '</td>' +
+        '<td class="num">' + r.sum.total + '</td>' +
+        '<td class="num" style="color:var(--green-text);font-weight:800;">' + r.sum.green + '</td>' +
+        '<td class="num" style="color:var(--yellow-text);font-weight:800;">' + r.sum.yellow + '</td>' +
+        '<td class="num" style="color:var(--red-text);font-weight:800;">' + r.sum.red + '</td>' +
+        '<td><strong class="num">' + r.sum.pct + '%</strong></td>' +
+        '<td><button type="button" class="btn btn-outline btn-sm" data-pick-member="' + escapeHtml(r.member.code) + '">عرض</button></td>' +
+      '</tr>';
+    }).join('');
+
+    const showMemberOnCard = (state.memberFilter === 'all' || isAllMode);
 
     container.innerHTML =
-      renderKpiStrip(baseSum) +
-      '<div class="glass-card" style="margin-bottom:14px;padding:14px;">' +
-        '<div class="toolbar" style="margin-bottom:10px;">' +
-          '<select id="memberFilterSelect" class="form-select" style="flex:1;min-width:210px;" aria-label="تصفية حسب العضو">' +
-            memberOptions +
-          '</select>' +
-          '<input type="search" id="memberQuickSearch" class="form-input" style="flex:1;min-width:210px;" placeholder="بحث سريع برقم المدرسة أو اسمها أو اسم العضو..." value="' + escapeHtml(state.searchQuery) + '">' +
-          '<input type="date" id="datePicker" class="form-input code-ltr" style="width:auto;min-width:160px;" value="' + state.selectedDate + '">' +
+      '<div class="glass-card">' +
+        '<h3 class="section-title"><span>👥 نطاق العرض — ' + escapeHtml(scopeLabel) + '</span></h3>' +
+        '<div class="filter-bar">' +
+          '<select id="memberScopeSelect" class="form-select" style="flex:1;min-width:240px;">' + memberOptions + '</select>' +
+          '<input id="searchSchoolInput" class="form-input" style="flex:1;min-width:210px;" type="search" placeholder="ابحث برقم المدرسة أو اسمها أو اسم العضو..." value="' + escapeHtml(state.searchQuery) + '">' +
         '</div>' +
-        '<div class="toolbar" style="margin-bottom:10px;">' +
-          '<select id="genderSelect" class="form-select" style="width:auto;min-width:120px;">' +
-            '<option value="all"' + (state.genderFilter === 'all' ? ' selected' : '') + '>كل المدارس</option>' +
-            '<option value="بنين"' + (state.genderFilter === 'بنين' ? ' selected' : '') + '>بنين</option>' +
-            '<option value="بنات"' + (state.genderFilter === 'بنات' ? ' selected' : '') + '>بنات</option>' +
-            '<option value="مستقلة"' + (state.genderFilter === 'مستقلة' ? ' selected' : '') + '>مستقلة</option>' +
-          '</select>' +
-          '<select id="stageSelect" class="form-select" style="width:auto;min-width:145px;">' +
-            '<option value="all"' + (state.stageFilter === 'all' ? ' selected' : '') + '>كل المراحل</option>' +
-            '<option value="المرحلة الإبتدائية"' + (state.stageFilter === 'المرحلة الإبتدائية' ? ' selected' : '') + '>الابتدائية</option>' +
-            '<option value="المرحلة المتوسطة"' + (state.stageFilter === 'المرحلة المتوسطة' ? ' selected' : '') + '>المتوسطة</option>' +
-            '<option value="المرحلة الثانوية"' + (state.stageFilter === 'المرحلة الثانوية' ? ' selected' : '') + '>الثانوية</option>' +
-            '<option value="رياض الأطفال"' + (state.stageFilter === 'رياض الأطفال' ? ' selected' : '') + '>رياض الأطفال</option>' +
-          '</select>' +
-          '<div class="chip-row">' +
-            '<button type="button" class="chip ' + (state.statusFilter === 'all' ? 'active' : '') + '" data-filter="all">الكل (' + baseSum.total + ')</button>' +
-            '<button type="button" class="chip ' + (state.statusFilter === 'green' ? 'active' : '') + '" data-filter="green">مكتمل (' + baseSum.green + ')</button>' +
-            '<button type="button" class="chip ' + (state.statusFilter === 'yellow' ? 'active' : '') + '" data-filter="yellow">بانتظار الإغلاق (' + baseSum.yellow + ')</button>' +
-            '<button type="button" class="chip ' + (state.statusFilter === 'red' ? 'active' : '') + '" data-filter="red">متأخر / لم يبدأ (' + baseSum.red + ')</button>' +
-          '</div>' +
-          (state.apiUrl ? '<button type="button" id="btnRefreshNow" class="btn btn-outline btn-sm">🔄 تحديث</button>' : '') +
+        '<div class="filter-pills">' +
+          '<button type="button" class="pill-btn ' + (state.statusFilter === 'all' ? 'active' : '') + '" data-filter="all">الكل (<span class="num">' + sum.total + '</span>)</button>' +
+          '<button type="button" class="pill-btn ' + (state.statusFilter === 'green' ? 'active' : '') + '" data-filter="green">🟢 مكتمل (<span class="num">' + sum.green + '</span>)</button>' +
+          '<button type="button" class="pill-btn ' + (state.statusFilter === 'yellow' ? 'active' : '') + '" data-filter="yellow">🟡 بانتظار الإغلاق (<span class="num">' + sum.yellow + '</span>)</button>' +
+          '<button type="button" class="pill-btn ' + (state.statusFilter === 'red' ? 'active' : '') + '" data-filter="red">🔴 لم يُسجّل (<span class="num">' + sum.red + '</span>)</button>' +
         '</div>' +
       '</div>' +
-      mainListHtml +
-      renderMembersRankingCard(state.selectedDate, ownCode, true);
 
-    bindDashboardCommonEvents(container);
+      '<div class="kpi-grid">' +
+        '<div class="kpi-card kpi-gold"><div class="kpi-value num">' + sum.pct + '%</div><div class="kpi-label">نسبة الالتزام (' + formatShortDate(dateStr) + ')</div></div>' +
+        '<div class="kpi-card kpi-green"><div class="kpi-value num">' + sum.green + '</div><div class="kpi-label">مكتمل (تثبيت + إغلاق)</div></div>' +
+        '<div class="kpi-card kpi-yellow"><div class="kpi-value num">' + sum.yellow + '</div><div class="kpi-label">ثبّت الغياب فقط</div></div>' +
+        '<div class="kpi-card kpi-red"><div class="kpi-value num">' + sum.red + '</div><div class="kpi-label">لم يُسجّل بعد</div></div>' +
+      '</div>' +
 
-    const mf = document.getElementById('memberFilterSelect');
-    if (mf) {
-      mf.addEventListener('change', (e) => {
-        state.memberFilter = e.target.value;
-        state.searchQuery = '';
-        renderMemberDashboard(container);
-      });
-    }
-    const qs = document.getElementById('memberQuickSearch');
-    if (qs) {
-      qs.addEventListener('input', (e) => {
-        state.searchQuery = e.target.value;
-        renderMemberDashboard(container);
-        const again = document.getElementById('memberQuickSearch');
-        if (again) { again.focus(); again.setSelectionRange(again.value.length, again.value.length); }
-      });
-    }
-    const gSel = document.getElementById('genderSelect');
-    if (gSel) gSel.addEventListener('change', (e) => { state.genderFilter = e.target.value; renderMemberDashboard(container); });
-    const stSel = document.getElementById('stageSelect');
-    if (stSel) stSel.addEventListener('change', (e) => { state.stageFilter = e.target.value; renderMemberDashboard(container); });
+      '<div class="glass-card">' +
+        '<details class="ranking-details">' +
+          '<summary>' +
+            '<span>🏆 ترتيب جميع أعضاء الفريق التنفيذي (' + DATA.members.length + ' عضوًا) — ' + formatShortDate(dateStr) + '</span>' +
+            '<span class="btn btn-outline btn-sm">فتح / إغلاق الجدول</span>' +
+          '</summary>' +
+          '<div class="table-wrap" style="margin-top:12px;">' +
+            '<table class="data-table">' +
+              '<thead><tr><th>#</th><th>عضو الفريق</th><th>المدارس</th><th>🟢</th><th>🟡</th><th>🔴</th><th>النسبة</th><th>المدارس</th></tr></thead>' +
+              '<tbody>' + rankingRows + '</tbody>' +
+            '</table>' +
+          '</div>' +
+        '</details>' +
+      '</div>' +
 
-    container.querySelectorAll('[data-member-toggle]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const code = btn.dataset.memberToggle;
-        if (state.expandedMembers.has(code)) state.expandedMembers.delete(code);
-        else state.expandedMembers.add(code);
-        renderMemberDashboard(container);
-      });
+      '<div class="schools-grid">' +
+        (filtered.length
+          ? filtered.slice(0, 120).map((item) => renderSchoolCardHtml(item, dateStr, showMemberOnCard)).join('')
+          : '<div class="glass-card" style="grid-column:1/-1;text-align:center;font-weight:700;">لا توجد مدارس مطابقة لخيارات البحث الحالية.</div>') +
+      '</div>' +
+      (filtered.length > 120 ? '<div class="cal-note" style="margin-top:14px;">تم عرض أول 120 مدرسة — استخدم خانة البحث أو اختر عضوًا محددًا للتضييق.</div>' : '');
+
+    document.getElementById('memberScopeSelect').addEventListener('change', (e) => {
+      state.memberFilter = e.target.value;
+      renderMemberDashboard(container);
     });
-
-    container.querySelectorAll('[data-jump-member]').forEach((btn) => {
+    document.getElementById('searchSchoolInput').addEventListener('input', (e) => {
+      state.searchQuery = e.target.value;
+      renderMemberDashboard(container);
+    });
+    container.querySelectorAll('[data-pick-member]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        const code = btn.dataset.jumpMember;
-        state.memberFilter = (code.toUpperCase() === ownCode) ? 'mine' : code;
-        state.searchQuery = '';
+        state.memberFilter = btn.dataset.pickMember;
         renderMemberDashboard(container);
         window.scrollTo({ top: 0, behavior: 'smooth' });
       });
     });
+    bindDashboardCommonEvents(container);
   }
 
-  // ====== SUPERVISOR DASHBOARD ======
-  function renderSupervisorDashboard(container) {
+  // ====== SECTOR DASHBOARD (رئيس النطاق / رئيس الفريق / Admin) ======
+  function renderSectorDashboard(container) {
+    const dateStr = state.selectedDate;
+    const sum = summarizeSchools(DATA.schools, dateStr);
+    const ranking = computeMembersDailyRanking(dateStr);
     const q = normalizeDigits(state.searchQuery).toLowerCase();
-    const filteredSchools = DATA.schools.filter((s) => {
-      if (state.genderFilter !== 'all' && s.gender !== state.genderFilter) return false;
-      if (state.stageFilter !== 'all' && s.stage !== state.stageFilter) return false;
-      if (q) {
-        const hay = (s.name + ' ' + s.id + ' ' + s.member + ' ' + s.memberCode).toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-      if (state.statusFilter !== 'all') {
-        const st = computeSchoolStatus(s.id, state.selectedDate);
-        if (st.color !== state.statusFilter) return false;
-      }
-      return true;
-    });
 
-    const overallSum = summarizeSchools(DATA.schools, state.selectedDate);
+    const memberAccordions = ranking.map((r, idx) => {
+      const m = r.member;
+      const ms = r.sum;
+      const matchingItems = ms.items.filter((x) => {
+        if (state.statusFilter !== 'all' && x.status.color !== state.statusFilter) return false;
+        if (q && !(x.school.id + ' ' + x.school.name + ' ' + m.name).toLowerCase().includes(q)) return false;
+        return true;
+      });
+      if (q && !matchingItems.length && !m.name.toLowerCase().includes(q)) return '';
+      if (state.statusFilter !== 'all' && !matchingItems.length) return '';
+
+      const expanded = state.expandedMembers.has(m.code) || !!q;
+      return '<div class="member-row">' +
+        '<button type="button" class="member-row-head" data-member-toggle="' + escapeHtml(m.code) + '">' +
+          '<div>' +
+            '<div style="font-size:1.08rem;font-weight:700;">' + (idx + 1) + '. ' + escapeHtml(m.name) + '</div>' +
+            '<div style="font-size:0.94rem;color:var(--text-muted);font-weight:700;">' +
+              'المدارس: <span class="num">' + ms.total + '</span> &nbsp;|&nbsp; 🟢 <span class="num">' + ms.green + '</span> &nbsp;|&nbsp; 🟡 <span class="num">' + ms.yellow + '</span> &nbsp;|&nbsp; 🔴 <span class="num">' + ms.red + '</span>' +
+            '</div>' +
+          '</div>' +
+          '<div style="display:flex;align-items:center;gap:12px;">' +
+            '<div class="progress-track"><div class="progress-fill" style="width:' + ms.pct + '%;"></div></div>' +
+            '<strong class="num" style="font-size:1.1rem;min-width:48px;">' + ms.pct + '%</strong>' +
+            '<span>' + (expanded ? '▲' : '▼') + '</span>' +
+          '</div>' +
+        '</button>' +
+        (expanded ? '<div class="member-row-body"><div class="schools-grid" style="margin-top:12px;">' +
+          matchingItems.map((item) => renderSchoolCardHtml(item, dateStr, false)).join('') +
+        '</div></div>' : '') +
+      '</div>';
+    }).join('');
 
     container.innerHTML =
-      renderKpiStrip(overallSum) +
-      '<div class="glass-card" style="margin-bottom:14px;padding:14px;">' +
-        '<div class="toolbar" style="margin-bottom:10px;">' +
-          '<input type="search" id="supSearch" class="form-input" style="flex:1;min-width:210px;" placeholder="بحث سريع برقم المدرسة أو اسمها أو اسم العضو..." value="' + escapeHtml(state.searchQuery) + '">' +
-          '<input type="date" id="datePicker" class="form-input code-ltr" style="width:auto;min-width:160px;" value="' + state.selectedDate + '">' +
-          '<select id="genderSelect" class="form-select" style="width:auto;min-width:120px;">' +
-            '<option value="all"' + (state.genderFilter === 'all' ? ' selected' : '') + '>كل المدارس</option>' +
-            '<option value="بنين"' + (state.genderFilter === 'بنين' ? ' selected' : '') + '>بنين</option>' +
-            '<option value="بنات"' + (state.genderFilter === 'بنات' ? ' selected' : '') + '>بنات</option>' +
-            '<option value="مستقلة"' + (state.genderFilter === 'مستقلة' ? ' selected' : '') + '>مستقلة</option>' +
-          '</select>' +
-          '<select id="stageSelect" class="form-select" style="width:auto;min-width:145px;">' +
-            '<option value="all"' + (state.stageFilter === 'all' ? ' selected' : '') + '>كل المراحل</option>' +
-            '<option value="المرحلة الإبتدائية"' + (state.stageFilter === 'المرحلة الإبتدائية' ? ' selected' : '') + '>الابتدائية</option>' +
-            '<option value="المرحلة المتوسطة"' + (state.stageFilter === 'المرحلة المتوسطة' ? ' selected' : '') + '>المتوسطة</option>' +
-            '<option value="المرحلة الثانوية"' + (state.stageFilter === 'المرحلة الثانوية' ? ' selected' : '') + '>الثانوية</option>' +
-            '<option value="رياض الأطفال"' + (state.stageFilter === 'رياض الأطفال' ? ' selected' : '') + '>رياض الأطفال</option>' +
-          '</select>' +
+      '<div class="kpi-grid">' +
+        '<div class="kpi-card kpi-gold"><div class="kpi-value num">' + sum.pct + '%</div><div class="kpi-label">إجمالي الالتزام (' + formatShortDate(dateStr) + ')</div></div>' +
+        '<div class="kpi-card kpi-green"><div class="kpi-value num">' + sum.green + '</div><div class="kpi-label">مدارس مكتملة</div></div>' +
+        '<div class="kpi-card kpi-yellow"><div class="kpi-value num">' + sum.yellow + '</div><div class="kpi-label">بانتظار الإغلاق</div></div>' +
+        '<div class="kpi-card kpi-red"><div class="kpi-value num">' + sum.red + '</div><div class="kpi-label">لم تُسجّل بعد</div></div>' +
+      '</div>' +
+
+      '<div class="glass-card">' +
+        '<div class="filter-bar">' +
+          '<input id="sectorSearchInput" class="form-input" style="flex:1;min-width:220px;" type="search" placeholder="ابحث باسم العضو أو اسم المدرسة أو الرقم الوزاري..." value="' + escapeHtml(state.searchQuery) + '">' +
         '</div>' +
-        '<div class="chip-row">' +
-          '<button type="button" class="chip ' + (state.statusFilter === 'all' ? 'active' : '') + '" data-filter="all">الكل (' + overallSum.total + ')</button>' +
-          '<button type="button" class="chip ' + (state.statusFilter === 'green' ? 'active' : '') + '" data-filter="green">مكتمل (' + overallSum.green + ')</button>' +
-          '<button type="button" class="chip ' + (state.statusFilter === 'yellow' ? 'active' : '') + '" data-filter="yellow">بانتظار الإغلاق (' + overallSum.yellow + ')</button>' +
-          '<button type="button" class="chip ' + (state.statusFilter === 'red' ? 'active' : '') + '" data-filter="red">متأخر / لم يبدأ (' + overallSum.red + ')</button>' +
-          (state.apiUrl ? '<button type="button" id="btnRefreshNow" class="btn btn-outline btn-sm">🔄 تحديث</button>' : '') +
+        '<div class="filter-pills">' +
+          '<button type="button" class="pill-btn ' + (state.statusFilter === 'all' ? 'active' : '') + '" data-filter="all">الكل (<span class="num">' + sum.total + '</span>)</button>' +
+          '<button type="button" class="pill-btn ' + (state.statusFilter === 'green' ? 'active' : '') + '" data-filter="green">🟢 مكتمل (<span class="num">' + sum.green + '</span>)</button>' +
+          '<button type="button" class="pill-btn ' + (state.statusFilter === 'yellow' ? 'active' : '') + '" data-filter="yellow">🟡 بانتظار الإغلاق (<span class="num">' + sum.yellow + '</span>)</button>' +
+          '<button type="button" class="pill-btn ' + (state.statusFilter === 'red' ? 'active' : '') + '" data-filter="red">🔴 لم يُسجّل (<span class="num">' + sum.red + '</span>)</button>' +
         '</div>' +
       '</div>' +
-      renderMemberAccordionHtml(filteredSchools, state.selectedDate, q) +
-      renderMembersRankingCard(state.selectedDate, null, false);
 
-    bindDashboardCommonEvents(container);
+      '<div>' + (memberAccordions || '<div class="glass-card" style="text-align:center;font-weight:700;">لا توجد نتائج مطابقة.</div>') + '</div>';
 
-    const sInput = document.getElementById('supSearch');
-    if (sInput) {
-      sInput.addEventListener('input', (e) => {
-        state.searchQuery = e.target.value;
-        renderSupervisorDashboard(container);
-        const again = document.getElementById('supSearch');
-        if (again) { again.focus(); again.setSelectionRange(again.value.length, again.value.length); }
-      });
-    }
-    const gSel = document.getElementById('genderSelect');
-    if (gSel) gSel.addEventListener('change', (e) => { state.genderFilter = e.target.value; renderSupervisorDashboard(container); });
-    const stSel = document.getElementById('stageSelect');
-    if (stSel) stSel.addEventListener('change', (e) => { state.stageFilter = e.target.value; renderSupervisorDashboard(container); });
-
+    document.getElementById('sectorSearchInput').addEventListener('input', (e) => {
+      state.searchQuery = e.target.value;
+      renderSectorDashboard(container);
+    });
     container.querySelectorAll('[data-member-toggle]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const code = btn.dataset.memberToggle;
         if (state.expandedMembers.has(code)) state.expandedMembers.delete(code);
         else state.expandedMembers.add(code);
-        renderSupervisorDashboard(container);
+        renderSectorDashboard(container);
       });
     });
-
-    container.querySelectorAll('[data-jump-member]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const code = btn.dataset.jumpMember;
-        state.expandedMembers.add(code);
-        const m = memberByCode.get(code.toUpperCase());
-        state.searchQuery = m ? m.name : code;
-        renderSupervisorDashboard(container);
-        window.scrollTo({ top: 0, behavior: 'smooth' });
-      });
-    });
+    bindDashboardCommonEvents(container);
   }
 
   function bindDashboardCommonEvents(container) {
-    const dp = document.getElementById('datePicker');
-    if (dp) {
-      dp.addEventListener('change', (e) => {
-        state.selectedDate = e.target.value || getRiyadhDateStr();
-        renderWorkspaceView();
-      });
-    }
     container.querySelectorAll('[data-filter]').forEach((btn) => {
       btn.addEventListener('click', () => {
         state.statusFilter = btn.dataset.filter;
@@ -1227,21 +1472,194 @@
     container.querySelectorAll('.btn-edit-phone').forEach((btn) => {
       btn.addEventListener('click', () => openPhoneModal(btn.dataset.schoolId));
     });
-    const refBtn = document.getElementById('btnRefreshNow');
-    if (refBtn) refBtn.addEventListener('click', () => syncFromCloud(false));
   }
 
-  // ====== 3) REPORTS & HONOR BOARD (Covers ALL 42 members / 405 schools for everyone) ======
-  function computePeriodStats(schools, daysCount) {
-    const days = getRecentSchoolDays(daysCount);
+  // ====== 3) DR. GHARIB THANKS & APPRECIATION COMPOSER ======
+  function renderTeamChairThanksView(container) {
+    const msgs = getThanksMessages();
+    const selectedSchools = state.thanksSelectedSchoolIds
+      .map((id) => schoolById.get(id.toUpperCase()))
+      .filter(Boolean);
+
+    const searchMatches = state.thanksSchoolSearch.trim()
+      ? searchSchoolsInstant(state.thanksSchoolSearch)
+      : [];
+
+    container.innerHTML =
+      '<div class="glass-card">' +
+        '<h3 class="section-title"><span>🏅 كتابة شكر وتقدير للمدارس المنجزة</span></h3>' +
+        '<p style="margin:0 0 14px;color:var(--text-muted);font-weight:700;font-size:1rem;">تظهر رسائل الشكر والتقدير مباشرة في أعلى المنصة لجميع المديرين وأعضاء الفريق التنفيذي ورؤساء النطاقات.</p>' +
+
+        '<div class="form-group">' +
+          '<label class="form-label" for="thanksTitleInput">عنوان الشكر والتقدير</label>' +
+          '<input id="thanksTitleInput" class="form-input" type="text" placeholder="مثال: شكر وتقدير للمدارس المتميزة في الانضباط والالتزام اليومي">' +
+        '</div>' +
+
+        '<div class="form-group">' +
+          '<label class="form-label" for="thanksBodyInput">نص رسالة الشكر والتقدير</label>' +
+          '<textarea id="thanksBodyInput" class="form-textarea" placeholder="اكتب عبارة الشكر والتقدير للمدارس المنجزة..."></textarea>' +
+          '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;">' +
+            '<button type="button" class="btn btn-outline btn-sm" data-tpl="1">✨ قالب: تميز في التثبيت والإغلاق</button>' +
+            '<button type="button" class="btn btn-outline btn-sm" data-tpl="2">✨ قالب: شكر أسبوعي شامل</button>' +
+          '</div>' +
+        '</div>' +
+
+        '<div class="form-group">' +
+          '<label class="form-label" for="thanksSchoolSearchInput">تحديد المدارس المنجزة (اختياري)</label>' +
+          '<div style="display:flex;gap:8px;flex-wrap:wrap;">' +
+            '<input id="thanksSchoolSearchInput" class="form-input" style="flex:1;min-width:200px;" type="search" placeholder="ابحث برقم المدرسة أو اسمها لإضافتها..." value="' + escapeHtml(state.thanksSchoolSearch) + '">' +
+            '<button type="button" id="btnPickTopToday" class="btn btn-outline btn-sm">⭐ اختيار المدارس المكتملة اليوم</button>' +
+          '</div>' +
+          (searchMatches.length ? '<div class="suggestions-box">' + searchMatches.map((s) =>
+            '<button type="button" class="suggestion-item" data-add-thanks-school="' + escapeHtml(s.id) + '">' +
+              '<div><div class="suggestion-name">' + escapeHtml(s.name) + '</div><div class="suggestion-meta">' + escapeHtml(s.stage) + ' • ' + escapeHtml(s.member) + '</div></div>' +
+              '<span class="suggestion-id">' + escapeHtml(s.id) + '</span>' +
+            '</button>'
+          ).join('') + '</div>' : '') +
+          (selectedSchools.length ? '<div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:10px;">' + selectedSchools.map((s) =>
+            '<span class="thanks-selected-chip">' + escapeHtml(s.name) + ' (<span class="num">' + escapeHtml(s.id) + '</span>)' +
+              '<button type="button" data-remove-thanks-school="' + escapeHtml(s.id) + '" aria-label="إزالة">×</button>' +
+            '</span>'
+          ).join('') + '</div>' : '') +
+        '</div>' +
+
+        '<button type="button" id="btnPublishThanks" class="btn btn-gold btn-block">📢 نشر رسالة الشكر والتقدير للجميع</button>' +
+      '</div>' +
+
+      '<div class="glass-card">' +
+        '<h3 class="section-title"><span>📜 رسائل الشكر والتقدير المنشورة (<span class="num">' + msgs.length + '</span>)</span></h3>' +
+        (msgs.length ? msgs.map((m) =>
+          '<div class="school-card" style="margin-bottom:12px;">' +
+            '<div class="school-head">' +
+              '<div>' +
+                '<h4 class="school-name">' + escapeHtml(m.title || 'شكر وتقدير') + '</h4>' +
+                '<div class="school-meta">' + escapeHtml(m.dateLabel || m.date || '') + '</div>' +
+              '</div>' +
+              '<button type="button" class="btn btn-danger btn-sm" data-delete-thanks="' + escapeHtml(m.id) + '">حذف</button>' +
+            '</div>' +
+            '<p style="margin:0;font-size:1rem;line-height:1.7;white-space:pre-wrap;">' + escapeHtml(m.text) + '</p>' +
+            (m.schools && m.schools.length ? '<div style="display:flex;flex-wrap:wrap;gap:6px;">' + m.schools.map((sc) =>
+              '<span class="status-badge badge-green">🏫 ' + escapeHtml(sc.name) + '</span>'
+            ).join('') + '</div>' : '') +
+          '</div>'
+        ).join('') : '<p style="color:var(--text-muted);font-weight:700;margin:0;">لا توجد رسائل منشورة بعد.</p>') +
+      '</div>';
+
+    // Keep text inputs preserved across school selection re-renders
+    const titleEl = document.getElementById('thanksTitleInput');
+    const bodyEl = document.getElementById('thanksBodyInput');
+    if (renderTeamChairThanksView._draftTitle) titleEl.value = renderTeamChairThanksView._draftTitle;
+    if (renderTeamChairThanksView._draftBody) bodyEl.value = renderTeamChairThanksView._draftBody;
+    titleEl.addEventListener('input', () => { renderTeamChairThanksView._draftTitle = titleEl.value; });
+    bodyEl.addEventListener('input', () => { renderTeamChairThanksView._draftBody = bodyEl.value; });
+
+    container.querySelectorAll('[data-tpl]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (btn.dataset.tpl === '1') {
+          titleEl.value = 'شكر وتقدير للمدارس المنجزة والمتميزة في الالتزام اليومي';
+          bodyEl.value = 'يتقدم الفريق التنفيذي بمحافظة الدوادمي بجزيل الشكر والتقدير لإدارات المدارس المتميزة في تثبيت الحضور والغياب وإغلاق اليوم الدراسي في موعده، مثمّنين جهودهم المباركة في تجويد العمل والانضباط المدرسي.';
+        } else {
+          titleEl.value = 'إشادة وتقدير بجهود مديري ومديرات المدارس المتميزة';
+          bodyEl.value = 'نُشيد بالتزامكم الرائع وانضباطكم اليومي في متابعة الحضور وإغلاق اليوم الدراسي عبر منصة رصد، ونسأل الله لكم دوام التوفيق والتميّز في خدمة أبنائنا وبناتنا الطلاب.';
+        }
+        renderTeamChairThanksView._draftTitle = titleEl.value;
+        renderTeamChairThanksView._draftBody = bodyEl.value;
+      });
+    });
+
+    document.getElementById('thanksSchoolSearchInput').addEventListener('input', (e) => {
+      state.thanksSchoolSearch = e.target.value;
+      renderTeamChairThanksView(container);
+      const inp = document.getElementById('thanksSchoolSearchInput');
+      if (inp) { inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length); }
+    });
+
+    document.getElementById('btnPickTopToday').addEventListener('click', () => {
+      const dateStr = state.selectedDate;
+      const done = DATA.schools.filter((s) => {
+        const r = getRecord(dateStr, s.id);
+        return r && r.absenceDone && r.closeDone;
+      }).slice(0, 10);
+      if (!done.length) { showToast('لا توجد مدارس مكتملة في هذا اليوم بعد'); return; }
+      done.forEach((s) => {
+        if (state.thanksSelectedSchoolIds.indexOf(s.id) === -1) state.thanksSelectedSchoolIds.push(s.id);
+      });
+      renderTeamChairThanksView(container);
+      showToast('تمت إضافة ' + done.length + ' مدرسة منجزة');
+    });
+
+    container.querySelectorAll('[data-add-thanks-school]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const id = btn.dataset.addThanksSchool;
+        if (state.thanksSelectedSchoolIds.indexOf(id) === -1) state.thanksSelectedSchoolIds.push(id);
+        state.thanksSchoolSearch = '';
+        renderTeamChairThanksView(container);
+      });
+    });
+
+    container.querySelectorAll('[data-remove-thanks-school]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const id = btn.dataset.removeThanksSchool;
+        state.thanksSelectedSchoolIds = state.thanksSelectedSchoolIds.filter((x) => x !== id);
+        renderTeamChairThanksView(container);
+      });
+    });
+
+    document.getElementById('btnPublishThanks').addEventListener('click', async () => {
+      const title = titleEl.value.trim() || 'شكر وتقدير للمدارس المنجزة';
+      const text = bodyEl.value.trim();
+      if (!text) { showToast('يرجى كتابة نص الشكر والتقدير أولًا'); return; }
+      const now = getRiyadhParts();
+      const newMsg = {
+        id: 'thk_' + Date.now(),
+        title: title,
+        text: text,
+        date: now.dateStr,
+        dateLabel: getArabicDateLabel(now.dateStr),
+        createdAt: now.dateStr + ' ' + now.fullTimeStr,
+        author: TEAM_CHAIR_NAME,
+        schools: selectedSchools.map((s) => ({ id: s.id, name: s.name }))
+      };
+      const updatedList = [newMsg].concat(msgs).slice(0, 20);
+      state.settings.thanksMessages = JSON.stringify(updatedList);
+      renderTeamChairThanksView._draftTitle = '';
+      renderTeamChairThanksView._draftBody = '';
+      state.thanksSelectedSchoolIds = [];
+      state.thanksSchoolSearch = '';
+      saveState();
+      renderApp();
+      showToast('تم نشر رسالة الشكر والتقدير للجميع');
+      await postToCloud({
+        action: 'savePhone',
+        schoolId: '__THANKS__',
+        phone: state.settings.thanksMessages
+      });
+    });
+
+    container.querySelectorAll('[data-delete-thanks]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const id = btn.dataset.deleteThanks;
+        const updatedList = msgs.filter((m) => m.id !== id);
+        state.settings.thanksMessages = JSON.stringify(updatedList);
+        saveState();
+        renderApp();
+        showToast('تم حذف الرسالة');
+        await postToCloud({
+          action: 'savePhone',
+          schoolId: '__THANKS__',
+          phone: state.settings.thanksMessages
+        });
+      });
+    });
+  }
+
+  // ====== 4) REPORTS (21-Week Calendar + Daily Breakdown + Honor Board) ======
+  function computeStatsForDays(schools, days) {
     return schools.map((s) => {
       let absDays = 0, closeDays = 0, fullDays = 0, totalAbsent = 0;
       days.forEach((d) => {
         const r = getRecord(d, s.id);
-        if (r && r.absenceDone) {
-          absDays++;
-          totalAbsent += Number(r.absentCount || 0);
-        }
+        if (r && r.absenceDone) { absDays++; totalAbsent += Number(r.absentCount || 0); }
         if (r && r.closeDone) closeDays++;
         if (r && r.absenceDone && r.closeDone) fullDays++;
       });
@@ -1273,18 +1691,33 @@
   }
 
   function renderReportsView(container) {
-    const isMember = state.session.role === 'member';
+    const isMember = state.session.role === 'member' && state.session.memberCode !== '__ALL__';
     const ownCode = isMember ? state.session.memberCode.toUpperCase() : null;
     const ownSchools = getOwnSchools();
     const scopeSchools = (isMember && state.reportScope === 'mine') ? ownSchools : DATA.schools;
 
-    const isWeekly = state.reportPeriod === 'weekly';
-    const daysCount = isWeekly ? 5 : 20;
-    const periodLabel = isWeekly ? 'التقرير الأسبوعي (آخر 5 أيام دراسية)' : 'التقرير الشهري (آخر 20 يومًا دراسيًا)';
-    const stats = computePeriodStats(scopeSchools, daysCount);
-    const allStatsForMembers = (scopeSchools.length === DATA.schools.length) ? stats : computePeriodStats(DATA.schools, daysCount);
-    const memberRanking = computeMembersPeriodRanking(allStatsForMembers);
+    let reportDays = [];
+    let periodLabel = '';
+    let selectedWeekObj = null;
 
+    if (state.reportWeekMode === 'all_21') {
+      const today = getRiyadhDateStr();
+      const elapsed = ALL_SCHOOL_DAYS.filter((d) => d <= today);
+      reportDays = elapsed.length ? elapsed : [ALL_SCHOOL_DAYS[0]];
+      periodLabel = 'التقرير التراكمي للعام (21 أسبوعًا — ' + reportDays.length + ' يومًا دراسيًا حتى اليوم)';
+    } else if (state.reportWeekMode === 'selected_day') {
+      reportDays = [state.selectedDate];
+      periodLabel = 'التقرير اليومي: ' + getArabicDateLabel(state.selectedDate);
+    } else {
+      const wNum = parseInt(state.reportWeekMode.replace('week_', ''), 10) || getCurrentWeekNumber();
+      selectedWeekObj = CALENDAR_WEEKS.find((w) => w.num === wNum) || CALENDAR_WEEKS[0];
+      reportDays = selectedWeekObj.days;
+      periodLabel = 'تقرير الأسبوع ' + selectedWeekObj.num + ' (' + selectedWeekObj.term + ': ' + formatShortDate(selectedWeekObj.start) + ' – ' + formatShortDate(selectedWeekObj.end) + ')';
+    }
+
+    const stats = computeStatsForDays(scopeSchools, reportDays);
+    const allStats = (scopeSchools.length === DATA.schools.length) ? stats : computeStatsForDays(DATA.schools, reportDays);
+    const memberRanking = computeMembersPeriodRanking(allStats);
     const avgPct = stats.length ? Math.round(stats.reduce((acc, x) => acc + x.score, 0) / stats.length) : 0;
     const topHonor = stats.filter((x) => x.score > 0).slice(0, 9);
 
@@ -1293,282 +1726,286 @@
       ? stats.filter((x) => (x.school.id + ' ' + x.school.name + ' ' + x.school.member).toLowerCase().includes(rq))
       : stats;
 
+    // Daily breakdown table when a specific week is chosen («كل يوم بيومه»)
+    let dailyBreakdownHtml = '';
+    if (selectedWeekObj) {
+      const dayRows = selectedWeekObj.days.map((d) => {
+        const ds = summarizeSchools(scopeSchools, d);
+        const absP = ds.total ? Math.round((ds.absDone / ds.total) * 100) : 0;
+        const clsP = ds.total ? Math.round((ds.closeDone / ds.total) * 100) : 0;
+        return '<tr>' +
+          '<td class="text-right">' + escapeHtml(getShortDayName(d)) + ' <span class="num" style="color:var(--text-muted);">(' + d + ')</span></td>' +
+          '<td class="num">' + ds.absDone + ' / ' + ds.total + ' (<strong>' + absP + '%</strong>)</td>' +
+          '<td class="num">' + ds.closeDone + ' / ' + ds.total + ' (<strong>' + clsP + '%</strong>)</td>' +
+          '<td class="num">' + ds.absentTotal + '</td>' +
+          '<td><strong class="num">' + ds.pct + '%</strong></td>' +
+          '<td><button type="button" class="btn btn-outline btn-sm" data-jump-day="' + d + '">عرض هذا اليوم</button></td>' +
+        '</tr>';
+      }).join('');
+      dailyBreakdownHtml =
+        '<div class="glass-card">' +
+          '<h3 class="section-title"><span>📆 التفصيل اليومي للأسبوع ' + selectedWeekObj.num + ' (كل يوم بيومه)</span></h3>' +
+          (selectedWeekObj.note ? '<div class="cal-note">ℹ️ ' + escapeHtml(selectedWeekObj.note) + '</div>' : '') +
+          '<div class="table-wrap">' +
+            '<table class="data-table">' +
+              '<thead><tr><th>اليوم والتاريخ</th><th>تثبيت الغياب</th><th>إغلاق اليوم</th><th>إجمالي الغائبين</th><th>الالتزام</th><th>انتقال</th></tr></thead>' +
+              '<tbody>' + dayRows + '</tbody>' +
+            '</table>' +
+          '</div>' +
+        '</div>';
+    }
+
+    const weekSelectOptions =
+      '<option value="selected_day" ' + (state.reportWeekMode === 'selected_day' ? 'selected' : '') + '>اليوم المحدد فقط (' + state.selectedDate + ')</option>' +
+      '<option value="all_21" ' + (state.reportWeekMode === 'all_21' ? 'selected' : '') + '>كل الـ 21 أسبوعًا (التقرير التراكمي للعام)</option>' +
+      CALENDAR_WEEKS.map((w) =>
+        '<option value="week_' + w.num + '" ' + (state.reportWeekMode === ('week_' + w.num) ? 'selected' : '') + '>' +
+          'الأسبوع ' + w.num + ' — ' + w.term + ' (' + formatShortDate(w.start) + ' إلى ' + formatShortDate(w.end) + ' • ' + w.days.length + ' أيام)' +
+        '</option>'
+      ).join('');
+
     const honorHtml = topHonor.length
       ? '<div class="honor-grid">' + topHonor.map((x, idx) =>
           '<div class="honor-item">' +
             '<div style="display:flex;align-items:center;gap:10px;min-width:0;">' +
               '<div class="honor-rank">' + (idx + 1) + '</div>' +
               '<div style="min-width:0;">' +
-                '<div style="font-weight:700;font-size:0.94rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' + escapeHtml(x.school.name) + '</div>' +
-                '<div style="font-size:0.78rem;color:#cbd5e1;">إدارة المدرسة • <span class="num">' + escapeHtml(x.school.id) + '</span></div>' +
+                '<div style="font-weight:700;font-size:1rem;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' + escapeHtml(x.school.name) + '</div>' +
+                '<div style="font-size:0.9rem;color:#fae49c;font-weight:700;">إدارة المدرسة • <span class="num">' + escapeHtml(x.school.id) + '</span></div>' +
               '</div>' +
             '</div>' +
             '<span class="status-badge badge-green num">' + x.score + '%</span>' +
           '</div>'
         ).join('') + '</div>'
-      : '<p style="text-align:center;color:#cbd5e1;margin:8px 0 0;">ستظهر المدارس المتميزة هنا فور بدء تسجيل الالتزام اليومي (أو يمكنك تحميل بيانات تجريبية من الإعدادات للمعاينة).</p>';
+      : '<p style="text-align:center;color:#f8fafc;font-size:1rem;font-weight:700;margin:8px 0 0;">ستظهر المدارس المتميزة هنا فور بدء تسجيل الالتزام اليومي.</p>';
 
     const memberRankRows = memberRanking.map((mr, idx) => {
-      const isOwn = ownCode && mr.code.toUpperCase() === ownCode;
-      const bc = mr.avgPct >= 85 ? 'badge-green' : (mr.avgPct >= 50 ? 'badge-yellow' : 'badge-red');
-      return '<tr class="' + (isOwn ? 'member-own-row' : '') + '">' +
+      const isMe = ownCode && mr.code.toUpperCase() === ownCode;
+      return '<tr class="' + (isMe ? 'member-own-row' : '') + '">' +
         '<td class="num">' + (idx + 1) + '</td>' +
-        '<td class="text-right">' + escapeHtml(mr.name) + (isOwn ? ' <span class="status-badge badge-green" style="font-size:0.7rem;">أنت</span>' : '') + '</td>' +
+        '<td class="text-right">' + escapeHtml(mr.name) + (isMe ? ' ⭐' : '') + '</td>' +
         '<td class="num">' + mr.schools + '</td>' +
         '<td class="num">' + mr.absPct + '%</td>' +
         '<td class="num">' + mr.closePct + '%</td>' +
-        '<td><span class="status-badge ' + bc + ' num">' + mr.avgPct + '%</span></td>' +
+        '<td><strong class="num">' + mr.avgPct + '%</strong></td>' +
       '</tr>';
     }).join('');
 
-    const rowsHtml = visibleStats.map((x, idx) => {
-      const bc = x.score >= 85 ? 'badge-green' : (x.score >= 50 ? 'badge-yellow' : 'badge-red');
-      return '<tr>' +
+    const schoolRows = visibleStats.slice(0, 120).map((x, idx) =>
+      '<tr>' +
         '<td class="num">' + (idx + 1) + '</td>' +
-        '<td class="num">' + escapeHtml(x.school.id) + '</td>' +
         '<td class="text-right">' + escapeHtml(x.school.name) + '</td>' +
+        '<td class="num">' + escapeHtml(x.school.id) + '</td>' +
         '<td class="text-right">' + escapeHtml(x.school.member) + '</td>' +
-        '<td>' + escapeHtml(x.school.stage) + '</td>' +
-        '<td class="num">' + x.absDays + ' / ' + x.days + '</td>' +
-        '<td class="num">' + x.closeDays + ' / ' + x.days + '</td>' +
+        '<td class="num">' + x.absDays + '/' + x.days + '</td>' +
+        '<td class="num">' + x.closeDays + '/' + x.days + '</td>' +
         '<td class="num">' + x.totalAbsent + '</td>' +
-        '<td><span class="status-badge ' + bc + ' num">' + x.score + '%</span></td>' +
-      '</tr>';
-    }).join('');
+        '<td><strong class="num">' + x.score + '%</strong></td>' +
+      '</tr>'
+    ).join('');
 
     container.innerHTML =
-      '<div class="toolbar" style="justify-content:space-between;">' +
-        '<div class="chip-row">' +
-          '<button type="button" class="chip ' + (isWeekly ? 'active' : '') + '" data-period="weekly">تقرير أسبوعي (5 أيام)</button>' +
-          '<button type="button" class="chip ' + (!isWeekly ? 'active' : '') + '" data-period="monthly">تقرير شهري (20 يومًا)</button>' +
+      '<div class="glass-card">' +
+        '<h3 class="section-title">' +
+          '<span>📊 تقارير الالتزام — التقويم الدراسي (21 أسبوعًا)</span>' +
+          '<button type="button" id="btnPrintReport" class="btn btn-gold btn-sm">🖨️ طباعة التقرير (PDF)</button>' +
+        '</h3>' +
+        '<div class="cal-note">📅 مبني على التقويم الدراسي الرسمي لوزارة التعليم — تعليم الرياض 1448–1449هـ (21 أسبوعًا دراسيًا من 27 ديسمبر 2026 إلى 24 يونيو 2027 مع استثناء الإجازات الرسمية).</div>' +
+        '<div class="filter-bar">' +
+          '<select id="reportWeekSelect" class="form-select" style="flex:1;min-width:260px;">' + weekSelectOptions + '</select>' +
           (isMember
-            ? ('<button type="button" class="chip ' + (state.reportScope === 'all' ? 'active' : '') + '" data-rscope="all">جميع مدارس القطاع (' + DATA.schools.length + ')</button>' +
-               '<button type="button" class="chip ' + (state.reportScope === 'mine' ? 'active' : '') + '" data-rscope="mine">مدارسي فقط (' + ownSchools.length + ')</button>')
+            ? '<div class="filter-pills">' +
+                '<button type="button" class="pill-btn ' + (state.reportScope === 'all' ? 'active' : '') + '" data-rscope="all">جميع المدارس (405)</button>' +
+                '<button type="button" class="pill-btn ' + (state.reportScope === 'mine' ? 'active' : '') + '" data-rscope="mine">مدارسي فقط (' + ownSchools.length + ')</button>' +
+              '</div>'
             : '') +
-        '</div>' +
-        '<div style="display:flex;gap:8px;flex-wrap:wrap;">' +
-          '<button type="button" id="btnPrintReport" class="btn btn-gold btn-sm">🖨️ طباعة التقرير</button>' +
-          '<button type="button" id="btnExportCsv" class="btn btn-outline btn-sm">📊 تصدير ملف إكسل</button>' +
         '</div>' +
       '</div>' +
 
-      '<!-- Honor Board Card (NO فكرة وتصميم credit line here per user preference) -->' +
-      '<div class="honor-card">' +
-        '<h3 class="honor-title">🏆 لوحة الشرف للمدارس الملتزمة</h3>' +
-        '<p class="honor-sub">' + periodLabel + ' — متوسط الالتزام العام: <strong class="num" style="color:var(--gold-400);">' + avgPct + '%</strong></p>' +
+      dailyBreakdownHtml +
+
+      '<div class="honor-board">' +
+        '<h3>🏆 لوحة الشرف — ' + escapeHtml(periodLabel) + '</h3>' +
         honorHtml +
       '</div>' +
 
-      '<!-- Members Period Ranking Table (All 42 members) -->' +
-      '<div class="glass-card" style="margin-bottom:16px;">' +
-        '<details class="ranking-details" open>' +
-          '<summary>' +
-            '<span>🏅 ترتيب أعضاء الفريق التنفيذي — ' + periodLabel + '</span>' +
-            '<span style="font-size:0.82rem;color:var(--text-muted);">اضغط للطي / العرض</span>' +
-          '</summary>' +
-          '<div class="table-wrap" style="margin-top:12px;">' +
-            '<table class="data-table">' +
-              '<thead><tr><th>الترتيب</th><th>عضو الفريق التنفيذي</th><th>عدد المدارس</th><th>نسبة التثبيت</th><th>نسبة الإغلاق</th><th>الالتزام الكلي</th></tr></thead>' +
-              '<tbody>' + memberRankRows + '</tbody>' +
-            '</table>' +
-          '</div>' +
-        '</details>' +
+      '<div class="glass-card">' +
+        '<h3 class="section-title"><span>👥 ترتيب أعضاء الفريق التنفيذي (' + DATA.members.length + ' عضوًا)</span><span class="status-badge badge-green num">متوسط الالتزام: ' + avgPct + '%</span></h3>' +
+        '<div class="table-wrap">' +
+          '<table class="data-table">' +
+            '<thead><tr><th>#</th><th>عضو الفريق</th><th>المدارس</th><th>نسبة التثبيت</th><th>نسبة الإغلاق</th><th>المتوسط</th></tr></thead>' +
+            '<tbody>' + memberRankRows + '</tbody>' +
+          '</table>' +
+        '</div>' +
       '</div>' +
 
       '<div class="glass-card">' +
-        '<div class="toolbar" style="justify-content:space-between;margin-bottom:12px;">' +
-          '<h3 style="margin:0;color:var(--navy-900);">تفاصيل نسبة الالتزام لكل مدرسة (<span class="num">' + visibleStats.length + '</span>)</h3>' +
-          '<input type="search" id="reportSearch" class="form-input" style="max-width:320px;" placeholder="بحث برقم المدرسة أو اسمها أو العضو..." value="' + escapeHtml(state.reportSearchQuery) + '">' +
+        '<h3 class="section-title"><span>🏫 تفاصيل التزام المدارس (<span class="num">' + visibleStats.length + '</span>)</span></h3>' +
+        '<div class="form-group">' +
+          '<input id="reportSearchInput" class="form-input" type="search" placeholder="ابحث برقم المدرسة أو اسمها أو اسم العضو..." value="' + escapeHtml(state.reportSearchQuery) + '">' +
         '</div>' +
         '<div class="table-wrap">' +
           '<table class="data-table">' +
-            '<thead><tr><th>م</th><th>الرقم الوزاري</th><th>اسم المدرسة</th><th>عضو الفريق</th><th>المرحلة</th><th>أيام التثبيت</th><th>أيام الإغلاق</th><th>مجموع الغائبين</th><th>نسبة الالتزام</th></tr></thead>' +
-            '<tbody>' + rowsHtml + '</tbody>' +
+            '<thead><tr><th>#</th><th>المدرسة</th><th>الرقم الوزاري</th><th>عضو الفريق</th><th>التثبيت</th><th>الإغلاق</th><th>الغائبين</th><th>النسبة</th></tr></thead>' +
+            '<tbody>' + schoolRows + '</tbody>' +
           '</table>' +
         '</div>' +
       '</div>';
 
-    container.querySelectorAll('[data-period]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        state.reportPeriod = btn.dataset.period;
-        renderReportsView(container);
-      });
+    document.getElementById('reportWeekSelect').addEventListener('change', (e) => {
+      state.reportWeekMode = e.target.value;
+      renderReportsView(container);
     });
-
     container.querySelectorAll('[data-rscope]').forEach((btn) => {
       btn.addEventListener('click', () => {
         state.reportScope = btn.dataset.rscope;
         renderReportsView(container);
       });
     });
-
-    const rs = document.getElementById('reportSearch');
-    if (rs) {
-      rs.addEventListener('input', (e) => {
-        state.reportSearchQuery = e.target.value;
-        renderReportsView(container);
-        const again = document.getElementById('reportSearch');
-        if (again) { again.focus(); again.setSelectionRange(again.value.length, again.value.length); }
+    container.querySelectorAll('[data-jump-day]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.selectedDate = btn.dataset.jumpDay;
+        state.activeTab = 'dashboard';
+        renderApp();
+        window.scrollTo({ top: 0, behavior: 'smooth' });
       });
-    }
-
+    });
+    document.getElementById('reportSearchInput').addEventListener('input', (e) => {
+      state.reportSearchQuery = e.target.value;
+      renderReportsView(container);
+    });
     document.getElementById('btnPrintReport').addEventListener('click', () => {
-      buildPrintReport(visibleStats, periodLabel, avgPct);
+      buildPrintReport(periodLabel, stats, avgPct);
       window.print();
     });
-
-    document.getElementById('btnExportCsv').addEventListener('click', () => exportStatsCsv(visibleStats, periodLabel));
   }
 
-  function buildPrintReport(stats, periodLabel, avgPct) {
+  function buildPrintReport(periodLabel, stats, avgPct) {
     const today = getRiyadhDateStr();
-    const highCount = stats.filter((x) => x.score >= 85).length;
-    const lowCount = stats.filter((x) => x.score < 50).length;
-
-    const rows = stats.map((x, i) =>
+    const totalAbsent = stats.reduce((a, x) => a + x.totalAbsent, 0);
+    const fullSchools = stats.filter((x) => x.score === 100).length;
+    const rows = stats.slice(0, 60).map((x, idx) =>
       '<tr>' +
-        '<td class="num">' + (i + 1) + '</td>' +
-        '<td class="num">' + escapeHtml(x.school.id) + '</td>' +
+        '<td>' + (idx + 1) + '</td>' +
         '<td class="text-right">' + escapeHtml(x.school.name) + '</td>' +
+        '<td>' + escapeHtml(x.school.id) + '</td>' +
         '<td class="text-right">' + escapeHtml(x.school.member) + '</td>' +
-        '<td class="num">' + x.absDays + '/' + x.days + '</td>' +
-        '<td class="num">' + x.closeDays + '/' + x.days + '</td>' +
-        '<td class="num">' + x.totalAbsent + '</td>' +
-        '<td class="num"><strong>' + x.score + '%</strong></td>' +
+        '<td>' + x.absDays + '/' + x.days + '</td>' +
+        '<td>' + x.closeDays + '/' + x.days + '</td>' +
+        '<td><strong>' + x.score + '%</strong></td>' +
       '</tr>'
     ).join('');
 
     document.getElementById('printReportArea').innerHTML =
       '<div class="print-header">' +
-        '<div>' +
-          '<h2>منصة رصد — ' + escapeHtml(periodLabel) + '</h2>' +
-          '<p>' + escapeHtml(getScopeTitle()) + ' &nbsp;|&nbsp; التاريخ: ' + getArabicDateLabel(today) + '</p>' +
-        '</div>' +
+        '<div><h2>منصة رصد — ' + escapeHtml(periodLabel) + '</h2><p>الفريق التنفيذي بمحافظة الدوادمي • تاريخ الطباعة: ' + getArabicDateLabel(today) + '</p></div>' +
         '<img src="./assets/logo_gold.png" alt="شعار وزارة التعليم">' +
       '</div>' +
       '<div class="print-kpis">' +
-        '<div class="print-kpi"><span>إجمالي المدارس</span><strong>' + stats.length + '</strong></div>' +
-        '<div class="print-kpi"><span>متوسط الالتزام</span><strong>' + avgPct + '%</strong></div>' +
-        '<div class="print-kpi"><span>التزام مرتفع (85%+)</span><strong>' + highCount + '</strong></div>' +
-        '<div class="print-kpi"><span>تحتاج متابعة (&lt;50%)</span><strong>' + lowCount + '</strong></div>' +
+        '<div class="print-kpi"><strong>' + stats.length + '</strong><span>عدد المدارس</span></div>' +
+        '<div class="print-kpi"><strong>' + avgPct + '%</strong><span>متوسط الالتزام</span></div>' +
+        '<div class="print-kpi"><strong>' + fullSchools + '</strong><span>مدارس التزام 100%</span></div>' +
+        '<div class="print-kpi"><strong>' + totalAbsent + '</strong><span>إجمالي الغائبين</span></div>' +
       '</div>' +
       '<table class="print-table">' +
-        '<thead><tr><th>م</th><th>الرقم الوزاري</th><th>اسم المدرسة</th><th>عضو الفريق</th><th>التثبيت</th><th>الإغلاق</th><th>الغائبون</th><th>الالتزام</th></tr></thead>' +
+        '<thead><tr><th>#</th><th>المدرسة</th><th>الرقم الوزاري</th><th>عضو الفريق</th><th>التثبيت</th><th>الإغلاق</th><th>النسبة</th></tr></thead>' +
         '<tbody>' + rows + '</tbody>' +
       '</table>' +
       '<div class="print-footer">' +
-                '<div style="margin-top:4px;">© ١٤٤٨هـ عبدالله خالد العتيبي – جميع الحقوق محفوظة، يُمنع النسخ أو إعادة النشر دون إذن</div>' +
+        '<p>«الانضباطُ بدايةُ الإنجاز، والإتقانُ عنوانُ التميّز.. فلنجعل كلَّ يومٍ دراسيٍّ شاهدًا على عطائنا»</p>' +
+        '<p>© ١٤٤٨هـ عبدالله خالد العتيبي – جميع الحقوق محفوظة</p>' +
       '</div>';
   }
 
-  function exportStatsCsv(stats) {
-    const header = ['م', 'الرقم الوزاري', 'اسم المدرسة', 'عضو الفريق', 'المرحلة', 'الجنس', 'أيام التثبيت', 'أيام الإغلاق', 'مجموع الغائبين', 'نسبة الالتزام'];
-    const lines = [header.join(',')];
-    stats.forEach((x, idx) => {
-      const row = [
-        idx + 1,
-        x.school.id,
-        '"' + x.school.name.replace(/"/g, '""') + '"',
-        '"' + x.school.member.replace(/"/g, '""') + '"',
-        '"' + x.school.stage + '"',
-        '"' + x.school.gender + '"',
-        x.absDays,
-        x.closeDays,
-        x.totalAbsent,
-        x.score + '%'
-      ];
-      lines.push(row.join(','));
-    });
-    const blob = new Blob(['\uFEFF' + lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = 'rasd_report_' + getRiyadhDateStr() + '.csv';
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(url);
-    showToast('تم تصدير التقرير بنجاح');
-  }
-
-  // ====== 4) SETTINGS & CLOUD SYNC VIEW ======
+  // ====== 5) ADMIN-ONLY SETTINGS & CLOUD SYNC VIEW (Exclusive to Abdullah) ======
   function renderSettingsView(container) {
-    const isSup = state.session.role === 'supervisor';
-    const basePageUrl = window.location.origin + window.location.pathname;
-    const shareableUrl = state.apiUrl ? (basePageUrl + '?api=' + encodeURIComponent(state.apiUrl)) : '';
+    const shareableUrl = state.apiUrl
+      ? (window.location.origin + window.location.pathname + '?api=' + encodeURIComponent(state.apiUrl))
+      : '';
 
     container.innerHTML =
-      '<div class="principal-grid">' +
-        '<div class="glass-card">' +
-          '<h3 style="margin:0 0 12px;color:var(--navy-900);">⏰ مواعيد التثبيت والإغلاق اليومي</h3>' +
-          '<p style="margin:0 0 14px;font-size:0.88rem;color:var(--text-muted);">تتحول بطاقة المدرسة تلقائيًا إلى اللون الأحمر عند تجاوز الموعد المحدد دون إتمام الإجراء.</p>' +
+      '<div class="glass-card">' +
+        '<h3 class="section-title"><span>⏰ إعدادات المواعيد ورموز الدخول (خاصة بمسؤول المنصة)</span></h3>' +
+        '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px;">' +
           '<div class="form-group">' +
-            '<label class="form-label" for="setAbsenceTime">الوقت النهائي لتثبيت الغياب</label>' +
-            '<input id="setAbsenceTime" class="form-input code-ltr" type="time" value="' + escapeHtml(state.settings.absenceDeadline) + '">' +
+            '<label class="form-label" for="setAbsDeadline">موعد تثبيت الغياب</label>' +
+            '<input id="setAbsDeadline" class="form-input code-ltr" type="time" value="' + escapeHtml(state.settings.absenceDeadline) + '">' +
           '</div>' +
           '<div class="form-group">' +
-            '<label class="form-label" for="setCloseTime">الوقت النهائي لإغلاق اليوم الدراسي</label>' +
-            '<input id="setCloseTime" class="form-input code-ltr" type="time" value="' + escapeHtml(state.settings.closeDeadline) + '">' +
+            '<label class="form-label" for="setCloseDeadline">موعد إغلاق اليوم الدراسي</label>' +
+            '<input id="setCloseDeadline" class="form-input code-ltr" type="time" value="' + escapeHtml(state.settings.closeDeadline) + '">' +
           '</div>' +
-          (isSup
-            ? '<div class="form-group"><label class="form-label" for="setSupCode">تغيير رمز مشرف القطاع (اختياري)</label><input id="setSupCode" class="form-input code-ltr" type="password" autocomplete="new-password" placeholder="اتركه فارغًا للإبقاء على الرمز الحالي" value=""></div>'
-            : '') +
-          '<button type="button" id="btnSaveDeadlines" class="btn btn-primary btn-block">💾 حفظ المواعيد والإعدادات</button>' +
+          '<div class="form-group">' +
+            '<label class="form-label" for="setMemberCode">رمز أعضاء الفريق الموحد</label>' +
+            '<input id="setMemberCode" class="form-input code-ltr" type="text" value="' + escapeHtml(state.settings.memberCode) + '">' +
+          '</div>' +
+          '<div class="form-group">' +
+            '<label class="form-label" for="setSectorChiefCode">رمز رئيس النطاق</label>' +
+            '<input id="setSectorChiefCode" class="form-input code-ltr" type="text" value="' + escapeHtml(state.settings.sectorChiefCode) + '">' +
+          '</div>' +
+          '<div class="form-group">' +
+            '<label class="form-label" for="setTeamChairCode">رمز رئيس الفريق (د. غريب)</label>' +
+            '<input id="setTeamChairCode" class="form-input code-ltr" type="text" value="' + escapeHtml(state.settings.teamChairCode) + '">' +
+          '</div>' +
+          '<div class="form-group">' +
+            '<label class="form-label" for="setAdminCode">رمز مسؤول المنصة (أنت فقط)</label>' +
+            '<input id="setAdminCode" class="form-input code-ltr" type="text" value="' + escapeHtml(state.settings.adminCode) + '">' +
+          '</div>' +
         '</div>' +
-
-        '<div class="glass-card">' +
-          '<h3 style="margin:0 0 12px;color:var(--navy-900);">☁️ الربط السحابي عبر Google Sheets</h3>' +
-          '<p style="margin:0 0 12px;font-size:0.88rem;color:var(--text-muted);">لتمكين مشاركة البيانات لحظيًا بين جميع المدارس والأعضاء ومشرف القطاع، الصق رابط تطبيق الويب الخاص بـ Google Apps Script هنا.</p>' +
-          '<div class="form-group">' +
-            '<label class="form-label" for="setApiUrl">رابط Google Apps Script</label>' +
-            '<input id="setApiUrl" class="form-input code-ltr" type="url" placeholder="https://script.google.com/macros/s/.../exec" value="' + escapeHtml(state.apiUrl) + '">' +
-          '</div>' +
-          '<div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px;">' +
-            '<button type="button" id="btnSaveApi" class="btn btn-gold btn-sm">🔗 حفظ واختبار الاتصال</button>' +
-            '<button type="button" id="btnSyncNow" class="btn btn-outline btn-sm">🔄 مزامنة الآن</button>' +
-            (shareableUrl ? '<button type="button" id="btnCopyLinkedUrl" class="btn btn-green btn-sm">📋 نسخ رابط المنصة المربوط</button>' : '') +
-          '</div>' +
-          '<details style="background:rgba(11,31,58,0.04);padding:10px 12px;border-radius:10px;font-size:0.86rem;line-height:1.7;">' +
-            '<summary style="cursor:pointer;font-weight:700;color:var(--navy-900);">📖 خطوات الربط بملف Google Sheets (دقيقتان فقط)</summary>' +
-            '<ol style="margin:8px 0 0;padding-right:18px;">' +
-              '<li>أنشئ جدول بيانات Google جديد في حسابك.</li>' +
-              '<li>افتح: الإضافات ← برمجة تطبيقات Google.</li>' +
-              '<li>امسح الكود الموجود والصق محتوى ملف <strong>Code.gs</strong> ثم احفظه.</li>' +
-              '<li>اضغط نشر ← نشر جديد ← تطبيق ويب ← الوصول: <strong>أي شخص</strong>.</li>' +
-              '<li>انسخ الرابط والصقه هنا ثم اضغط «حفظ واختبار الاتصال».</li>' +
-              '<li>اضغط «نسخ رابط المنصة المربوط» وأرسله للمدارس والأعضاء في الواتساب.</li>' +
-            '</ol>' +
-          '</details>' +
-        '</div>' +
+        '<button type="button" id="btnSaveSettings" class="btn btn-primary">💾 حفظ الإعدادات ومزامنتها</button>' +
       '</div>' +
 
-      '<div class="glass-card" style="margin-top:16px;">' +
-        '<h3 style="margin:0 0 10px;color:var(--navy-900);">🧪 أدوات المعاينة والبيانات المحلية</h3>' +
-        '<p style="margin:0 0 12px;font-size:0.88rem;color:var(--text-muted);">يمكنك تحميل بيانات تجريبية سريعة لمعاينة البطاقات الملونة وترتيب الأعضاء ولوحة الشرف، ثم مسحها قبل الإطلاق الفعلي.</p>' +
-        '<div style="display:flex;flex-wrap:wrap;gap:10px;">' +
-          '<button type="button" id="btnLoadDemo" class="btn btn-outline btn-sm">✨ تحميل بيانات تجريبية للمعاينة</button>' +
-          '<button type="button" id="btnClearDemo" class="btn btn-outline btn-sm" style="color:var(--red-text);border-color:var(--red-border);">🗑️ مسح البيانات المحلية</button>' +
+      '<div class="glass-card">' +
+        '<h3 class="section-title"><span>☁️ التحكم بالربط السحابي (Google Sheets)</span></h3>' +
+        '<div class="form-group">' +
+          '<label class="form-label" for="setApiUrl">رابط Google Apps Script السحابي</label>' +
+          '<input id="setApiUrl" class="form-input code-ltr" type="url" placeholder="https://script.google.com/macros/s/.../exec" value="' + escapeHtml(state.apiUrl) + '">' +
+          '<div class="helper-hint">هذا الحقل مخفي عن جميع المستخدمين ولا يظهر إلا لك بصفتك مسؤول المنصة.</div>' +
+        '</div>' +
+        '<div style="display:flex;gap:10px;flex-wrap:wrap;">' +
+          '<button type="button" id="btnSaveApi" class="btn btn-green">🔗 حفظ واختبار الربط</button>' +
+          '<button type="button" id="btnSyncNow" class="btn btn-outline">🔄 مزامنة الآن</button>' +
+          (shareableUrl ? '<button type="button" id="btnCopyLinkedUrl" class="btn btn-gold">📋 نسخ رابط المنصة</button>' : '') +
         '</div>' +
       '</div>';
 
-    document.getElementById('btnSaveDeadlines').addEventListener('click', async () => {
-      state.settings.absenceDeadline = document.getElementById('setAbsenceTime').value || '08:00';
-      state.settings.closeDeadline = document.getElementById('setCloseTime').value || '13:00';
-      if (isSup) {
-        const sc = normalizeDigits(document.getElementById('setSupCode').value).toUpperCase();
-        if (sc) state.settings.supervisorCode = sc;
-      }
+    document.getElementById('btnSaveSettings').addEventListener('click', async () => {
+      state.settings.absenceDeadline = normalizeTimeHHMM(document.getElementById('setAbsDeadline').value, '08:00');
+      state.settings.closeDeadline = normalizeTimeHHMM(document.getElementById('setCloseDeadline').value, '13:00');
+      const mc = normalizeDigits(document.getElementById('setMemberCode').value).toUpperCase();
+      const scc = normalizeDigits(document.getElementById('setSectorChiefCode').value).toUpperCase();
+      const tcc = normalizeDigits(document.getElementById('setTeamChairCode').value).toUpperCase();
+      const ac = normalizeDigits(document.getElementById('setAdminCode').value).toUpperCase();
+      if (mc) state.settings.memberCode = mc;
+      if (scc) state.settings.sectorChiefCode = scc;
+      if (tcc) state.settings.teamChairCode = tcc;
+      if (ac) state.settings.adminCode = ac;
       saveState();
       renderWorkspaceView();
-      showToast('تم حفظ المواعيد والإعدادات بنجاح');
-      await postToCloud({
-        action: 'saveSettings',
-        settings: {
-          absenceDeadline: "'" + state.settings.absenceDeadline,
-          closeDeadline: "'" + state.settings.closeDeadline,
-          supervisorCode: state.settings.supervisorCode
-        }
-      });
+      showToast('تم حفظ الإعدادات بنجاح');
+      await Promise.all([
+        postToCloud({
+          action: 'saveSettings',
+          settings: {
+            absenceDeadline: "'" + state.settings.absenceDeadline,
+            closeDeadline: "'" + state.settings.closeDeadline,
+            memberCode: state.settings.memberCode,
+            sectorChiefCode: state.settings.sectorChiefCode,
+            teamChairCode: state.settings.teamChairCode,
+            adminCode: state.settings.adminCode
+          }
+        }),
+        postToCloud({
+          action: 'savePhone',
+          schoolId: '__CODES__',
+          phone: JSON.stringify({
+            memberCode: state.settings.memberCode,
+            sectorChiefCode: state.settings.sectorChiefCode,
+            teamChairCode: state.settings.teamChairCode,
+            adminCode: state.settings.adminCode
+          })
+        })
+      ]);
     });
 
     document.getElementById('btnSaveApi').addEventListener('click', async () => {
@@ -1595,63 +2032,20 @@
     if (copyBtn) {
       copyBtn.addEventListener('click', async () => {
         try {
-          await navigator.clipboard.writeText(shareableUrl);
-          showToast('تم نسخ رابط المنصة المربوط جاهزًا للإرسال في الواتساب');
+          await navigator.clipboard.writeText(window.location.origin + window.location.pathname);
+          showToast('تم نسخ رابط المنصة بنجاح');
         } catch (_) {
-          prompt('انسخ الرابط التالي:', shareableUrl);
+          prompt('انسخ الرابط التالي:', window.location.origin + window.location.pathname);
         }
       });
     }
-
-    document.getElementById('btnLoadDemo').addEventListener('click', () => {
-      loadDemoData();
-      showToast('تم تحميل بيانات تجريبية للمعاينة');
-      state.activeTab = 'dashboard';
-      renderWorkspaceView();
-    });
-
-    document.getElementById('btnClearDemo').addEventListener('click', () => {
-      state.records = {};
-      saveState();
-      showToast('تم مسح البيانات المحلية بنجاح');
-      renderWorkspaceView();
-    });
-  }
-
-  function loadDemoData() {
-    const days = getRecentSchoolDays(5);
-    days.forEach((d, dIdx) => {
-      if (!state.records[d]) state.records[d] = {};
-      DATA.schools.forEach((s, idx) => {
-        const seed = (idx * 7 + dIdx * 3) % 10;
-        if (dIdx === 0) {
-          if (seed <= 4) {
-            state.records[d][s.id] = { absenceDone: true, absentCount: (idx % 5) + 1, absenceTime: '07:45', closeDone: true, closeTime: '12:40', notes: '' };
-          } else if (seed <= 7) {
-            state.records[d][s.id] = { absenceDone: true, absentCount: (idx % 4), absenceTime: '07:55', closeDone: false, closeTime: '', notes: '' };
-          } else {
-            delete state.records[d][s.id];
-          }
-        } else {
-          if (seed <= 7) {
-            state.records[d][s.id] = { absenceDone: true, absentCount: (idx % 6), absenceTime: '07:48', closeDone: true, closeTime: '12:50', notes: '' };
-          } else {
-            state.records[d][s.id] = { absenceDone: true, absentCount: 2, absenceTime: '08:12', closeDone: false, closeTime: '', notes: 'تحديث نظام نور' };
-          }
-        }
-      });
-    });
-    saveState();
   }
 
   // ====== PWA INSTALL (iOS Safari + Android Chrome) ======
   function initPwaInstall() {
     if ('serviceWorker' in navigator) {
-      window.addEventListener('load', () => {
-        navigator.serviceWorker.register('./sw.js').catch(() => {});
-      });
+      navigator.serviceWorker.register('./sw.js').catch(() => {});
     }
-
     const banner = document.getElementById('installBanner');
     const txt = document.getElementById('installText');
     const actionBtn = document.getElementById('installActionBtn');
@@ -1693,7 +2087,7 @@
   }
 
   // ====== BOOT ======
-  initLoginHelpers();
+  initGlobalAndLoginHandlers();
   initPwaInstall();
   renderApp();
   if (state.apiUrl) {

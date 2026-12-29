@@ -13,29 +13,31 @@
   <link rel="apple-touch-icon" sizes="180x180" href="./assets/icon-180.png">
   <link rel="icon" type="image/png" sizes="192x192" href="./assets/icon-192.png">
   <link rel="manifest" href="./manifest.webmanifest">
-  <!-- Fallback font for numbers & ASCII symbols (paired with AL-Mohanad for Arabic) -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Tajawal:wght@400;500;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="./styles.css">
 </head>
 <body>
-  <!-- Header -->
+  <!-- Centered Header -->
   <header class="app-header no-print">
     <div class="header-inner">
-      <div class="brand">
+      <div class="header-top-bar">
+        <span id="syncPill" class="sync-pill" title="حالة حفظ البيانات">
+          <span class="sync-dot"></span>
+          <span id="syncPillText">وضع محلي</span>
+        </span>
+        <div class="header-top-actions">
+          <button id="adminLoginOpenBtn" class="btn-header btn-header-subtle" type="button" title="إدارة المنصة">⚙️ إدارة المنصة</button>
+          <button id="logoutBtn" class="btn-header hidden" type="button">تسجيل الخروج</button>
+        </div>
+      </div>
+      <div class="brand-centered">
         <img src="./assets/logo_gold.png" alt="شعار وزارة التعليم" class="brand-logo">
         <div class="brand-text">
           <h1>منصة رصد</h1>
           <p>الفريق التنفيذي بمحافظة الدوادمي</p>
         </div>
-      </div>
-      <div class="header-actions">
-        <span id="syncPill" class="sync-pill" title="حالة حفظ البيانات">
-          <span class="sync-dot"></span>
-          <span id="syncPillText">وضع محلي</span>
-        </span>
-        <button id="logoutBtn" class="btn-header hidden" type="button">تسجيل الخروج</button>
       </div>
     </div>
   </header>
@@ -53,34 +55,82 @@
 
   <!-- Main Content -->
   <main class="app-main">
+    <!-- TOP GLOBAL ACHIEVEMENT INDICATORS (Day-by-day, defaults to today, resets every new school day) -->
+    <section id="globalProgressSection" class="global-progress-card no-print" aria-label="مؤشرات الإنجاز اليومي لجميع المدارس">
+      <div class="global-progress-head">
+        <div>
+          <h2 class="gp-title">📊 مؤشر الإنجاز اليومي لجميع المدارس (<span class="num" id="gpTotalSchools">405</span> مدرسة)</h2>
+          <p class="gp-sub" id="gpDateLabel">إحصائيات اليوم — تحديث مباشر من البيانات المشتركة</p>
+        </div>
+        <button id="gpRefreshBtn" type="button" class="btn btn-outline btn-sm">🔄 تحديث</button>
+      </div>
+
+      <!-- Day-by-Day Navigation Bar -->
+      <div class="day-nav-bar" aria-label="التنقل بين الأيام الدراسية">
+        <button id="gpPrevDayBtn" type="button" class="btn btn-outline btn-sm day-nav-btn">◀ اليوم السابق</button>
+        <div class="day-nav-center">
+          <input id="gpDatePicker" type="date" class="form-input day-nav-input" aria-label="اختيار التاريخ">
+          <button id="gpTodayBtn" type="button" class="btn btn-gold btn-sm hidden">اليوم</button>
+        </div>
+        <button id="gpNextDayBtn" type="button" class="btn btn-outline btn-sm day-nav-btn">اليوم التالي ▶</button>
+      </div>
+
+      <div class="gp-grid">
+        <div class="gp-meter gp-meter-abs">
+          <div class="gp-meter-top">
+            <span class="gp-meter-label">📝 مؤشر تثبيت الغياب</span>
+            <strong class="gp-meter-pct num" id="gpAbsPct">0%</strong>
+          </div>
+          <div class="gp-bar-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="gpAbsBarWrap">
+            <div class="gp-bar-fill gp-fill-abs" id="gpAbsBar" style="width:0%"></div>
+          </div>
+          <div class="gp-meter-meta" id="gpAbsMeta">0 من 405 مدرسة</div>
+        </div>
+        <div class="gp-meter gp-meter-close">
+          <div class="gp-meter-top">
+            <span class="gp-meter-label">🔒 مؤشر إغلاق اليوم الدراسي</span>
+            <strong class="gp-meter-pct num" id="gpClosePct">0%</strong>
+          </div>
+          <div class="gp-bar-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="gpCloseBarWrap">
+            <div class="gp-bar-fill gp-fill-close" id="gpCloseBar" style="width:0%"></div>
+          </div>
+          <div class="gp-meter-meta" id="gpCloseMeta">0 من 405 مدرسة</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- PUBLIC APPRECIATION BOARD (Dr. Gharib's Thanks & Appreciation — visible to everyone when messages exist) -->
+    <section id="publicThanksSection" class="thanks-board hidden no-print" aria-label="لوحة الشكر والتقدير"></section>
+
     <!-- 1) HOME / LOGIN VIEW -->
     <section id="viewLogin" class="login-wrap no-print">
-      <div class="hero-card">
-        <div class="hero-top">
-          <div>
-            <h2 class="hero-title">متابعة تثبيت الغياب وإغلاق اليوم الدراسي</h2>
-            <p class="hero-sub">دخول سريع من الجوال والكمبيوتر لمديري المدارس وأعضاء الفريق التنفيذي ومشرف القطاع</p>
-          </div>
-          <div class="clock-box">
-            <div class="clock-time" id="loginClock">--:--</div>
-            <div class="clock-date" id="loginDate">...</div>
-          </div>
+      <div class="hero-card hero-centered">
+        <h2 class="hero-title">متابعة تثبيت الغياب وإغلاق اليوم الدراسي</h2>
+        <p class="hero-sub">دخول سريع من الجوال والكمبيوتر لمديري المدارس وأعضاء الفريق التنفيذي ورؤساء النطاقات ورئيس الفريق</p>
+        <div class="clock-box clock-centered">
+          <span class="clock-time" id="loginClock">--:--</span>
+          <span class="clock-sep">•</span>
+          <span class="clock-date" id="loginDate">...</span>
         </div>
       </div>
 
       <div class="glass-card">
-        <div class="role-tabs" role="tablist">
+        <div class="role-tabs role-tabs-4" role="tablist">
           <button type="button" class="role-tab active" data-role="principal">
-            <span>🏫</span>
+            <span class="tab-ico">🏫</span>
             <span>مدير المدرسة</span>
           </button>
           <button type="button" class="role-tab" data-role="member">
-            <span>👤</span>
+            <span class="tab-ico">👤</span>
             <span>عضو الفريق</span>
           </button>
-          <button type="button" class="role-tab" data-role="supervisor">
-            <span>🛡️</span>
-            <span>مشرف القطاع</span>
+          <button type="button" class="role-tab" data-role="sector_chief">
+            <span class="tab-ico">🛡️</span>
+            <span>رئيس النطاق</span>
+          </button>
+          <button type="button" class="role-tab" data-role="team_chair">
+            <span class="tab-ico">⭐</span>
+            <span>رئيس الفريق</span>
           </button>
         </div>
 
@@ -99,36 +149,60 @@
           <button type="submit" class="btn btn-primary btn-block">دخول المدرسة</button>
         </form>
 
-        <!-- Member Login -->
+        <!-- Member Login (Unified code 1448) -->
         <form id="formMember" class="hidden">
           <div class="form-group">
-            <label class="form-label" for="memberCodeInput">رمز عضو الفريق التنفيذي</label>
-            <input id="memberCodeInput" class="form-input code-ltr" type="text" autocomplete="off"
-                   placeholder="مثال: M27" required>
-            <div class="helper-hint">أدخل رمزك الخاص من دليل الرموز (من M01 إلى M42) أو اختر اسمك من القائمة.</div>
+            <label class="form-label" for="memberPinInput">رمز الدخول الموحد لأعضاء الفريق التنفيذي</label>
+            <input id="memberPinInput" class="form-input code-ltr" type="password" inputmode="numeric" autocomplete="off"
+                   placeholder="أدخل رمز دخول أعضاء الفريق" required>
+            <div class="helper-hint">خاص بأعضاء الفريق التنفيذي فقط (لا يمكن لمدير المدرسة الدخول من هنا).</div>
           </div>
           <div class="form-group">
-            <label class="form-label" for="memberSelect">أو اختر الاسم للتحقق السريع</label>
-            <select id="memberSelect" class="form-select">
+            <label class="form-label" for="memberSelect">اختر اسمك من قائمة أعضاء الفريق التنفيذي</label>
+            <select id="memberSelect" class="form-select" required>
               <option value="">— اختر اسم عضو الفريق التنفيذي —</option>
             </select>
           </div>
-          <button type="submit" class="btn btn-primary btn-block">دخول لوحة العضو</button>
+          <button type="submit" class="btn btn-primary btn-block">دخول لوحة عضو الفريق</button>
         </form>
 
-        <!-- Supervisor Login -->
-        <form id="formSupervisor" class="hidden">
+        <!-- Sector Chief Login (رئيس النطاق) -->
+        <form id="formSectorChief" class="hidden">
           <div class="form-group">
-            <label class="form-label" for="supervisorCodeInput">رمز مشرف القطاع (الرئيس)</label>
-            <input id="supervisorCodeInput" class="form-input code-ltr" type="password" autocomplete="off"
-                   placeholder="أدخل رمز مشرف القطاع" required>
-            <div class="helper-hint">يعرض جميع أعضاء الفريق التنفيذي (<span class="num">42</span> عضوًا) وجميع المدارس (<span class="num">405</span> مدرسة) في شاشة واحدة.</div>
+            <label class="form-label" for="sectorChiefSelect">اختر اسم رئيس النطاق</label>
+            <select id="sectorChiefSelect" class="form-select" required>
+              <option value="">— اختر رئيس النطاق —</option>
+              <option value="د. زامل الرويس">د. زامل الرويس</option>
+              <option value="حمد الحزيمي">حمد الحزيمي</option>
+              <option value="ماجد المقاطي">ماجد المقاطي</option>
+            </select>
           </div>
-          <button type="submit" class="btn btn-primary btn-block">دخول لوحة القطاع</button>
+          <div class="form-group">
+            <label class="form-label" for="sectorChiefCodeInput">رمز دخول رئيس النطاق</label>
+            <input id="sectorChiefCodeInput" class="form-input code-ltr" type="password" autocomplete="off"
+                   placeholder="أدخل رمز رئيس النطاق" required>
+            <div class="helper-hint">يعرض جميع أعضاء الفريق التنفيذي (<span class="num">42</span> عضوًا) وجميع المدارس (<span class="num">405</span> مدرسة) والتقارير الأسبوعية.</div>
+          </div>
+          <button type="submit" class="btn btn-primary btn-block">دخول لوحة رئيس النطاق</button>
+        </form>
+
+        <!-- Team Chair Login (د. غريب بن عبدالرحمن العضياني) -->
+        <form id="formTeamChair" class="hidden">
+          <div class="chair-badge-box">
+            <div class="chair-badge-title">رئيس الفريق التنفيذي بمحافظة الدوادمي</div>
+            <div class="chair-badge-name">د. غريب بن عبدالرحمن العضياني</div>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="teamChairCodeInput">رمز دخول رئيس الفريق التنفيذي</label>
+            <input id="teamChairCodeInput" class="form-input code-ltr" type="password" autocomplete="off"
+                   placeholder="أدخل رمز رئيس الفريق التنفيذي" required>
+            <div class="helper-hint">يتيح كتابة عبارات الشكر والتقدير للمدارس المنجزة لتظهر للجميع، مع متابعة شاملة لجميع المدارس والأعضاء.</div>
+          </div>
+          <button type="submit" class="btn btn-gold btn-block">دخول لوحة رئيس الفريق التنفيذي</button>
         </form>
       </div>
 
-      <!-- Home page ONLY credit & WhatsApp contact -->
+      <!-- Home page ONLY quote & WhatsApp contact -->
       <div class="home-credit">
         <p class="credit-line quote-line">«الانضباطُ بدايةُ الإنجاز، والإتقانُ عنوانُ التميّز.. فلنجعل كلَّ يومٍ دراسيٍّ شاهدًا على عطائنا»</p>
         <a class="contact-link" href="https://wa.me/966504153442" target="_blank" rel="noopener">
@@ -143,7 +217,7 @@
     <!-- 2) PRINCIPAL VIEW -->
     <section id="viewPrincipal" class="hidden no-print"></section>
 
-    <!-- 3) MEMBER / SUPERVISOR SHELL -->
+    <!-- 3) WORKSPACE SHELL (Member / Sector Chief / Team Chair / Admin) -->
     <section id="viewWorkspace" class="hidden no-print">
       <div id="workspaceHero"></div>
       <div id="workspaceTabs" class="nav-tabs"></div>
@@ -159,17 +233,36 @@
     © ١٤٤٨هـ عبدالله خالد العتيبي – جميع الحقوق محفوظة، يُمنع النسخ أو إعادة النشر دون إذن
   </footer>
 
+  <!-- Admin Login Modal (Exclusive to Abdullah for Settings & Cloud URL) -->
+  <div id="adminModal" class="modal-backdrop hidden no-print">
+    <div class="modal-box">
+      <h3 style="margin:0 0 8px;color:var(--navy-900);font-size:1.25rem;">⚙️ دخول إدارة المنصة</h3>
+      <p style="margin:0 0 14px;color:var(--text-muted);font-size:0.98rem;">خاص بمسؤول المنصة للتحكم في الإعدادات والمواعيد والربط السحابي.</p>
+      <div id="adminLoginError" class="error-msg hidden"></div>
+      <form id="formAdminLogin">
+        <div class="form-group">
+          <label class="form-label" for="adminCodeInput">رمز مسؤول المنصة</label>
+          <input id="adminCodeInput" class="form-input code-ltr" type="password" autocomplete="off" placeholder="أدخل رمز الإدارة" required>
+        </div>
+        <div style="display:flex;gap:10px;justify-content:flex-end;">
+          <button id="adminModalCancel" class="btn btn-outline btn-sm" type="button">إلغاء</button>
+          <button type="submit" class="btn btn-primary btn-sm">دخول الإدارة</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <!-- Phone Edit Modal -->
   <div id="phoneModal" class="modal-backdrop hidden no-print">
     <div class="modal-box">
-      <h3 style="margin:0 0 8px;color:var(--navy-900);">تحديث رقم جوال مدير المدرسة</h3>
-      <p id="phoneModalSchool" style="margin:0 0 14px;color:var(--text-muted);font-size:0.9rem;"></p>
+      <h3 style="margin:0 0 8px;color:var(--navy-900);font-size:1.25rem;">تحديث رقم جوال مدير المدرسة</h3>
+      <p id="phoneModalSchool" style="margin:0 0 14px;color:var(--text-muted);font-size:0.98rem;font-weight:700;"></p>
       <div class="form-group">
         <label class="form-label" for="phoneModalInput">رقم الجوال (واتساب)</label>
         <input id="phoneModalInput" class="form-input code-ltr" type="tel" inputmode="tel" placeholder="مثال: 0501234567">
         <div class="helper-hint">يُستخدم الرقم لفتح رسالة التذكير الجاهزة في الواتساب مباشرة.</div>
       </div>
-      <div style="display:flex;gap:8px;justify-content:flex-end;">
+      <div style="display:flex;gap:10px;justify-content:flex-end;">
         <button id="phoneModalCancel" class="btn btn-outline btn-sm" type="button">إلغاء</button>
         <button id="phoneModalSave" class="btn btn-primary btn-sm" type="button">حفظ الرقم</button>
       </div>
