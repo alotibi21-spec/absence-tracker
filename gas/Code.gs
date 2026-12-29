@@ -75,7 +75,7 @@ function doGet(e) {
 
     // Read settings
     const settings = { absenceDeadline: '08:00', closeDeadline: '13:00', supervisorCode: 'SUP2026' };
-    const setRows = sSet.getDataRange().getValues();
+    const setRows = sSet.getDataRange().getDisplayValues();
     for (let i = 1; i < setRows.length; i++) {
       const k = String(setRows[i][0] || '').trim();
       const v = String(setRows[i][1] || '').trim();
@@ -98,7 +98,7 @@ function doGet(e) {
     const cutoffStr = Utilities.formatDate(cutoff, 'Asia/Riyadh', 'yyyy-MM-dd');
 
     const records = {};
-    const recRows = sRec.getDataRange().getValues();
+    const recRows = sRec.getDataRange().getDisplayValues();
     for (let i = 1; i < recRows.length; i++) {
       const dateStr = fmtDate_(recRows[i][0]);
       const sid = String(recRows[i][1] || '').trim();
@@ -162,9 +162,14 @@ function doPost(e) {
       ];
 
       if (foundRow > 0) {
-        sRec.getRange(foundRow, 1, 1, 11).setValues([rowValues]);
+        const rng = sRec.getRange(foundRow, 1, 1, 11);
+        rng.setNumberFormat('@');
+        rng.setValues([rowValues]);
       } else {
         sRec.appendRow(rowValues);
+        const lastRow = sRec.getLastRow();
+        sRec.getRange(lastRow, 7).setNumberFormat('@');
+        sRec.getRange(lastRow, 9).setNumberFormat('@');
       }
       return jsonOut_({ ok: true, updatedAt: nowStr });
     }
@@ -179,8 +184,14 @@ function doPost(e) {
         for (let i = 1; i < rows.length; i++) {
           if (String(rows[i][0]).trim() === k) { rowIdx = i + 1; break; }
         }
-        if (rowIdx > 0) sSet.getRange(rowIdx, 2).setValue(String(st[k]));
-        else sSet.appendRow([k, String(st[k])]);
+        if (rowIdx > 0) {
+          const cell = sSet.getRange(rowIdx, 2);
+          cell.setNumberFormat('@');
+          cell.setValue(String(st[k]).replace(/^'+/, ''));
+        } else {
+          sSet.appendRow([k, String(st[k]).replace(/^'+/, '')]);
+          sSet.getRange(sSet.getLastRow(), 2).setNumberFormat('@');
+        }
       });
       return jsonOut_({ ok: true });
     }

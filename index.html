@@ -88,17 +88,13 @@
 
         <!-- Principal Login -->
         <form id="formPrincipal">
-          <div class="form-group">
-            <label class="form-label" for="schoolCodeInput">رمز المدرسة (الرقم الوزاري)</label>
-            <input id="schoolCodeInput" class="form-input code-ltr" type="text" autocomplete="off"
-                   placeholder="مثال: 17229 أو M3917315" required>
-            <div class="helper-hint">يدخل مدير المدرسة أو الوكيل بالرقم الوزاري مباشرة دون كلمة مرور.</div>
-          </div>
-          <div class="form-group">
-            <label class="form-label" for="schoolSearchInput">أو ابحث باسم المدرسة</label>
-            <input id="schoolSearchInput" class="form-input" type="search" list="schoolsDatalist"
-                   placeholder="اكتب جزءًا من اسم المدرسة...">
-            <datalist id="schoolsDatalist"></datalist>
+          <div id="lastSchoolQuick" class="quick-resume-card hidden"></div>
+          <div class="form-group search-wrap">
+            <label class="form-label" for="schoolCodeInput">ابحث برقم المدرسة الوزاري (أو اسمها)</label>
+            <input id="schoolCodeInput" class="form-input" type="search" autocomplete="off"
+                   placeholder="اكتب الرقم الوزاري مثل 17229 أو M3917315..." required>
+            <div id="schoolSuggestions" class="suggestions-box hidden" role="listbox"></div>
+            <div class="helper-hint">تظهر الاقتراحات فورًا أثناء الكتابة — اضغط على مدرستك للانتقال مباشرة لصفحة الرصد، وسيتم حفظها على جهازك للمرة القادمة.</div>
           </div>
           <button type="submit" class="btn btn-primary btn-block">دخول المدرسة</button>
         </form>

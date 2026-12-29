@@ -5,12 +5,15 @@
   const DATA = window.RASD_DATA || { members: [], schools: [] };
   const STORAGE_KEYS = {
     session: 'rasd_session_v1',
+    lastSchool: 'rasd_last_school_v1',
     settings: 'rasd_settings_v1',
     records: 'rasd_records_v1',
     phones: 'rasd_phones_v1',
     apiUrl: 'rasd_api_url_v1',
     installDismissed: 'rasd_install_dismissed_v1'
   };
+
+  const DEFAULT_API_URL = 'https://script.google.com/macros/s/AKfycbzX7TwIqyd4Dft0xFJmJDLoOjuESE7CLXrdLwiM2uLA7TRXwKUy_0N484D-Wnj8x7AD/exec';
 
   const DEFAULT_SETTINGS = {
     absenceDeadline: '08:00',
@@ -36,17 +39,28 @@
   // State
   const state = {
     session: loadJSON(STORAGE_KEYS.session, null),
-    settings: Object.assign({}, DEFAULT_SETTINGS, loadJSON(STORAGE_KEYS.settings, {})),
+    lastSchoolId: localStorage.getItem(STORAGE_KEYS.lastSchool) || '',
+    settings: (function () {
+      const raw = Object.assign({}, DEFAULT_SETTINGS, loadJSON(STORAGE_KEYS.settings, {}));
+      const mAbs = String(raw.absenceDeadline || '').match(/(?:^|\s)(\d{1,2}):(\d{2})(?::\d{2})?(?:\s|$)/);
+      const mCls = String(raw.closeDeadline || '').match(/(?:^|\s)(\d{1,2}):(\d{2})(?::\d{2})?(?:\s|$)/);
+      raw.absenceDeadline = mAbs ? (String(parseInt(mAbs[1], 10)).padStart(2, '0') + ':' + mAbs[2]) : '08:00';
+      raw.closeDeadline = mCls ? (String(parseInt(mCls[1], 10)).padStart(2, '0') + ':' + mCls[2]) : '13:00';
+      return raw;
+    })(),
     records: loadJSON(STORAGE_KEYS.records, {}),
     phones: loadJSON(STORAGE_KEYS.phones, {}),
-    apiUrl: localStorage.getItem(STORAGE_KEYS.apiUrl) || '',
+    apiUrl: localStorage.getItem(STORAGE_KEYS.apiUrl) || DEFAULT_API_URL,
     activeTab: 'dashboard',
     selectedDate: getRiyadhDateStr(),
     statusFilter: 'all',
+    memberFilter: 'mine', // 'mine' | 'all' | memberCode (M01..M42)
     searchQuery: '',
+    reportSearchQuery: '',
     genderFilter: 'all',
     stageFilter: 'all',
     reportPeriod: 'weekly',
+    reportScope: 'all', // 'all' (405 schools / 42 members) | 'mine'
     expandedMembers: new Set(),
     editingPhoneSchoolId: null,
     deferredInstallPrompt: null
@@ -76,6 +90,9 @@
     localStorage.setItem(STORAGE_KEYS.settings, JSON.stringify(state.settings));
     localStorage.setItem(STORAGE_KEYS.records, JSON.stringify(state.records));
     localStorage.setItem(STORAGE_KEYS.phones, JSON.stringify(state.phones));
+    if (state.lastSchoolId) {
+      localStorage.setItem(STORAGE_KEYS.lastSchool, state.lastSchoolId);
+    }
     if (state.session) {
       localStorage.setItem(STORAGE_KEYS.session, JSON.stringify(state.session));
     } else {
@@ -138,7 +155,23 @@
     }
   }
 
+  function normalizeTimeHHMM(val, fallback) {
+    const fb = fallback !== undefined ? fallback : '';
+    if (val === null || val === undefined) return fb;
+    const s = normalizeDigits(String(val)).replace(/^'+/, '').trim();
+    if (!s) return fb;
+    // Matches "08:00", "8:00", "08:00:00", or "Sat Dec 30 1899 08:00:00 GMT+0306 (...)"
+    const m = s.match(/(?:^|\s)(\d{1,2}):(\d{2})(?::\d{2})?(?:\s|$)/);
+    if (m) {
+      const hh = String(parseInt(m[1], 10)).padStart(2, '0');
+      const mm = m[2];
+      return hh + ':' + mm;
+    }
+    return fb;
+  }
+
   function formatTimeArabic(hhmm) {
+    hhmm = normalizeTimeHHMM(hhmm, '');
     if (!hhmm) return '—';
     const [hStr, mStr] = hhmm.split(':');
     const h = parseInt(hStr, 10);
@@ -149,7 +182,6 @@
   }
 
   function getRecentSchoolDays(count) {
-    // Saudi school week: Sunday (0) .. Thursday (4)
     const days = [];
     const cur = new Date();
     let guard = 0;
@@ -179,31 +211,13 @@
     const afterClose = isPast || (isToday && now.timeStr > state.settings.closeDeadline);
 
     if (rec && rec.absenceDone && rec.closeDone) {
-      return {
-        color: 'green',
-        label: 'مكتمل',
-        subLabel: 'تم التثبيت والإغلاق',
-        isLate: false,
-        rec: rec
-      };
+      return { color: 'green', label: 'مكتمل', subLabel: 'تم التثبيت والإغلاق', isLate: false, rec: rec };
     }
     if (rec && rec.absenceDone && !rec.closeDone) {
       if (afterClose) {
-        return {
-          color: 'red',
-          label: 'متأخر في الإغلاق',
-          subLabel: 'ثبّت الغياب ولم يُغلق اليوم',
-          isLate: true,
-          rec: rec
-        };
+        return { color: 'red', label: 'متأخر في الإغلاق', subLabel: 'ثبّت الغياب ولم يُغلق اليوم', isLate: true, rec: rec };
       }
-      return {
-        color: 'yellow',
-        label: 'بانتظار الإغلاق',
-        subLabel: 'تم تثبيت الغياب فقط',
-        isLate: false,
-        rec: rec
-      };
+      return { color: 'yellow', label: 'بانتظار الإغلاق', subLabel: 'تم تثبيت الغياب فقط', isLate: false, rec: rec };
     }
     return {
       color: 'red',
@@ -268,16 +282,23 @@
       const json = await res.json();
       if (!json || !json.ok) throw new Error(json && json.error ? json.error : 'خطأ في الاستجابة');
       if (json.settings) {
-        state.settings = Object.assign({}, DEFAULT_SETTINGS, json.settings);
+        const merged = Object.assign({}, DEFAULT_SETTINGS, json.settings);
+        merged.absenceDeadline = normalizeTimeHHMM(merged.absenceDeadline, DEFAULT_SETTINGS.absenceDeadline);
+        merged.closeDeadline = normalizeTimeHHMM(merged.closeDeadline, DEFAULT_SETTINGS.closeDeadline);
+        state.settings = merged;
       }
       if (json.phones) {
         state.phones = Object.assign({}, state.phones, json.phones);
       }
       if (json.records) {
-        // Merge cloud records (cloud wins per date/school)
         Object.keys(json.records).forEach((d) => {
           if (!state.records[d]) state.records[d] = {};
-          Object.assign(state.records[d], json.records[d]);
+          Object.keys(json.records[d]).forEach((sid) => {
+            const r = Object.assign({}, json.records[d][sid]);
+            r.absenceTime = normalizeTimeHHMM(r.absenceTime, '');
+            r.closeTime = normalizeTimeHHMM(r.closeTime, '');
+            state.records[d][sid] = r;
+          });
         });
       }
       saveState();
@@ -295,7 +316,6 @@
   async function postToCloud(payload) {
     if (!state.apiUrl) return false;
     try {
-      // text/plain avoids CORS preflight with Google Apps Script
       const res = await fetch(state.apiUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
@@ -325,30 +345,110 @@
   }
   setInterval(updateClock, 15000);
 
-  // ====== INIT LOGIN FORM HELPERS ======
-  function initLoginHelpers() {
-    const dl = document.getElementById('schoolsDatalist');
-    dl.innerHTML = DATA.schools
-      .map((s) => '<option value="' + escapeHtml(s.name) + ' — ' + escapeHtml(s.id) + '"></option>')
-      .join('');
+  // ====== PRINCIPAL LOGIN HELPERS (Instant Suggestions + Remember Last School) ======
+  function loginAsPrincipal(school) {
+    state.session = { role: 'principal', schoolId: school.id };
+    state.lastSchoolId = school.id;
+    saveState();
+    const sugg = document.getElementById('schoolSuggestions');
+    if (sugg) sugg.classList.add('hidden');
+    renderApp();
+    showToast('مرحبًا بك في صفحة ' + school.name);
+  }
 
+  function renderLastSchoolQuick() {
+    const box = document.getElementById('lastSchoolQuick');
+    if (!box) return;
+    if (!state.lastSchoolId) {
+      box.classList.add('hidden');
+      return;
+    }
+    const sc = schoolById.get(state.lastSchoolId.toUpperCase());
+    if (!sc) {
+      box.classList.add('hidden');
+      return;
+    }
+    box.classList.remove('hidden');
+    box.innerHTML =
+      '<div>' +
+        '<div style="font-size:0.78rem;color:var(--green-text);font-weight:700;">الدخول السريع لمدرستك المحفوظة</div>' +
+        '<div style="font-weight:700;color:var(--navy-900);font-size:0.96rem;">' + escapeHtml(sc.name) + ' (<span class="num">' + escapeHtml(sc.id) + '</span>)</div>' +
+      '</div>' +
+      '<button type="button" id="btnResumeLastSchool" class="btn btn-green btn-sm">دخول مباشر</button>';
+    document.getElementById('btnResumeLastSchool').addEventListener('click', () => loginAsPrincipal(sc));
+  }
+
+  function searchSchoolsInstant(rawQuery) {
+    const q = normalizeDigits(rawQuery).toLowerCase();
+    if (!q) return [];
+    const exactId = [];
+    const startsId = [];
+    const containsId = [];
+    const nameMatches = [];
+    for (let i = 0; i < DATA.schools.length; i++) {
+      const s = DATA.schools[i];
+      const idLow = s.id.toLowerCase();
+      const nameLow = s.name.toLowerCase();
+      if (idLow === q) exactId.push(s);
+      else if (idLow.startsWith(q)) startsId.push(s);
+      else if (idLow.includes(q)) containsId.push(s);
+      else if (nameLow.includes(q)) nameMatches.push(s);
+    }
+    return exactId.concat(startsId, containsId, nameMatches).slice(0, 8);
+  }
+
+  function initLoginHelpers() {
     const mSel = document.getElementById('memberSelect');
     mSel.innerHTML = '<option value="">— اختر اسم عضو الفريق التنفيذي —</option>' +
       DATA.members.map((m) =>
         '<option value="' + escapeHtml(m.code) + '">' + escapeHtml(m.name) + ' (' + m.schoolCount + ' مدرسة)</option>'
       ).join('');
 
-    document.getElementById('schoolSearchInput').addEventListener('change', (e) => {
-      const val = e.target.value || '';
-      const parts = val.split('—');
-      if (parts.length >= 2) {
-        document.getElementById('schoolCodeInput').value = parts[parts.length - 1].trim();
-      }
-    });
-
     mSel.addEventListener('change', (e) => {
       if (e.target.value) {
         document.getElementById('memberCodeInput').value = e.target.value;
+      }
+    });
+
+    // Instant suggestions for Principal school number/name search
+    const scInput = document.getElementById('schoolCodeInput');
+    const suggBox = document.getElementById('schoolSuggestions');
+
+    function renderSuggestions(val) {
+      const matches = searchSchoolsInstant(val);
+      if (!matches.length) {
+        suggBox.classList.add('hidden');
+        suggBox.innerHTML = '';
+        return;
+      }
+      suggBox.innerHTML = matches.map((s) =>
+        '<button type="button" class="suggestion-item" data-school-pick="' + escapeHtml(s.id) + '">' +
+          '<div>' +
+            '<div class="suggestion-name">' + escapeHtml(s.name) + '</div>' +
+            '<div class="suggestion-meta">' + escapeHtml(s.stage) + ' • ' + escapeHtml(s.gender) + ' • ' + escapeHtml(s.member) + '</div>' +
+          '</div>' +
+          '<span class="suggestion-id">' + escapeHtml(s.id) + '</span>' +
+        '</button>'
+      ).join('');
+      suggBox.classList.remove('hidden');
+      suggBox.querySelectorAll('[data-school-pick]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const picked = schoolById.get(btn.dataset.schoolPick.toUpperCase());
+          if (picked) loginAsPrincipal(picked);
+        });
+      });
+    }
+
+    scInput.addEventListener('input', (e) => {
+      hideLoginError();
+      renderSuggestions(e.target.value);
+    });
+    scInput.addEventListener('focus', (e) => {
+      if (e.target.value.trim()) renderSuggestions(e.target.value);
+    });
+    document.addEventListener('click', (e) => {
+      if (!e.target.closest('.search-wrap')) {
+        suggBox.classList.add('hidden');
       }
     });
 
@@ -366,16 +466,23 @@
 
     document.getElementById('formPrincipal').addEventListener('submit', (e) => {
       e.preventDefault();
-      const raw = normalizeDigits(document.getElementById('schoolCodeInput').value).toUpperCase();
-      const school = schoolById.get(raw);
-      if (!school) {
-        showLoginError('لم يتم العثور على مدرسة بهذا الرقم الوزاري. تأكد من الرقم وحاول مجددًا.');
+      const raw = normalizeDigits(scInput.value).toUpperCase();
+      const exact = schoolById.get(raw);
+      if (exact) {
+        loginAsPrincipal(exact);
         return;
       }
-      state.session = { role: 'principal', schoolId: school.id };
-      saveState();
-      renderApp();
-      showToast('مرحبًا بك في صفحة ' + school.name);
+      const matches = searchSchoolsInstant(raw);
+      if (matches.length === 1) {
+        loginAsPrincipal(matches[0]);
+        return;
+      }
+      if (matches.length > 1) {
+        renderSuggestions(raw);
+        showLoginError('توجد أكثر من مدرسة مطابقة — اختر مدرستك مباشرة من قائمة الاقتراحات أدناه.');
+        return;
+      }
+      showLoginError('لم يتم العثور على مدرسة بهذا الرقم الوزاري أو الاسم. تأكد وحاول مجددًا.');
     });
 
     document.getElementById('formMember').addEventListener('submit', (e) => {
@@ -390,6 +497,9 @@
       state.session = { role: 'member', memberCode: member.code };
       state.activeTab = 'dashboard';
       state.statusFilter = 'all';
+      state.memberFilter = 'mine';
+      state.searchQuery = '';
+      state.reportScope = 'all';
       saveState();
       renderApp();
       showToast('مرحبًا أ. ' + member.name);
@@ -405,6 +515,8 @@
       state.session = { role: 'supervisor' };
       state.activeTab = 'dashboard';
       state.statusFilter = 'all';
+      state.searchQuery = '';
+      state.reportScope = 'all';
       saveState();
       renderApp();
       showToast('مرحبًا بك في لوحة مشرف القطاع');
@@ -476,6 +588,7 @@
       viewPrincipal.classList.add('hidden');
       viewWorkspace.classList.add('hidden');
       logoutBtn.classList.add('hidden');
+      renderLastSchoolQuick();
       return;
     }
 
@@ -504,7 +617,6 @@
     const rec = st.rec || { absenceDone: false, absentCount: 0, absenceTime: '', closeDone: false, closeTime: '', notes: '' };
     const badgeClass = st.color === 'green' ? 'badge-green' : (st.color === 'yellow' ? 'badge-yellow' : 'badge-red');
 
-    // Last 5 school days history
     const days = getRecentSchoolDays(5);
     const historyRows = days.map((d) => {
       const ds = computeSchoolStatus(school.id, d);
@@ -538,7 +650,6 @@
       '</div>' +
 
       '<div class="principal-grid">' +
-        '<!-- Card 1: Record Absence -->' +
         '<div class="glass-card">' +
           '<h3 style="margin:0 0 12px;color:var(--navy-900);">أولًا: تثبيت الغياب اليومي</h3>' +
           (rec.absenceDone
@@ -561,7 +672,6 @@
           '</button>' +
         '</div>' +
 
-        '<!-- Card 2: Close School Day -->' +
         '<div class="glass-card" style="display:flex;flex-direction:column;justify-content:space-between;">' +
           '<div>' +
             '<h3 style="margin:0 0 12px;color:var(--navy-900);">ثانيًا: إغلاق اليوم الدراسي</h3>' +
@@ -576,7 +686,6 @@
         '</div>' +
       '</div>' +
 
-      '<!-- 5-Day School History -->' +
       '<div class="glass-card" style="margin-top:16px;">' +
         '<h3 style="margin:0 0 12px;color:var(--navy-900);">سجل المدرسة خلال آخر 5 أيام دراسية</h3>' +
         '<div class="table-wrap">' +
@@ -587,7 +696,6 @@
         '</div>' +
       '</div>';
 
-    // Bind events
     const countInput = document.getElementById('absentCountInput');
     document.getElementById('btnMinus').addEventListener('click', () => {
       const v = Math.max(0, (parseInt(countInput.value, 10) || 0) - 1);
@@ -623,7 +731,10 @@
         schoolId: school.id,
         schoolName: school.name,
         memberCode: school.memberCode,
-        record: updated
+        record: Object.assign({}, updated, {
+          absenceTime: updated.absenceTime ? ("'" + updated.absenceTime) : '',
+          closeTime: updated.closeTime ? ("'" + updated.closeTime) : ''
+        })
       });
     });
 
@@ -634,7 +745,7 @@
       if (!state.records[today]) state.records[today] = {};
       const existing = state.records[today][school.id] || {};
       const updated = {
-        absenceDone: existing.absenceDone ? true : true,
+        absenceDone: true,
         absentCount: existing.absenceDone ? Number(existing.absentCount || 0) : count,
         absenceTime: existing.absenceTime || now.timeStr,
         closeDone: true,
@@ -652,14 +763,17 @@
         schoolId: school.id,
         schoolName: school.name,
         memberCode: school.memberCode,
-        record: updated
+        record: Object.assign({}, updated, {
+          absenceTime: updated.absenceTime ? ("'" + updated.absenceTime) : '',
+          closeTime: updated.closeTime ? ("'" + updated.closeTime) : ''
+        })
       });
     });
   }
 
   // ====== 2) MEMBER & SUPERVISOR WORKSPACE ======
-  function getScopeSchools() {
-    if (state.session.role === 'member') {
+  function getOwnSchools() {
+    if (state.session && state.session.role === 'member') {
       return schoolsByMember.get(state.session.memberCode.toUpperCase()) || [];
     }
     return DATA.schools;
@@ -675,7 +789,7 @@
 
   function renderWorkspaceView() {
     const isSup = state.session.role === 'supervisor';
-    const scopeSchools = getScopeSchools();
+    const ownSchools = getOwnSchools();
     const today = getRiyadhDateStr();
 
     document.getElementById('workspaceHero').innerHTML =
@@ -686,7 +800,7 @@
             '<p class="hero-sub">' +
               (isSup
                 ? ('إجمالي <span class="num">' + DATA.members.length + '</span> عضوًا و <span class="num">' + DATA.schools.length + '</span> مدرسة &nbsp;|&nbsp; ')
-                : ('المدارس المسندة: <span class="num">' + scopeSchools.length + '</span> مدرسة &nbsp;|&nbsp; ')) +
+                : ('مدارسك: <span class="num">' + ownSchools.length + '</span> • القطاع: <span class="num">' + DATA.members.length + '</span> عضوًا / <span class="num">' + DATA.schools.length + '</span> مدرسة &nbsp;|&nbsp; ')) +
               'التثبيت: ' + formatTimeArabic(state.settings.absenceDeadline) + ' &nbsp;|&nbsp; الإغلاق: ' + formatTimeArabic(state.settings.closeDeadline) +
             '</p>' +
           '</div>' +
@@ -716,9 +830,9 @@
     const body = document.getElementById('workspaceBody');
     if (state.activeTab === 'dashboard') {
       if (isSup) renderSupervisorDashboard(body);
-      else renderMemberDashboard(body, scopeSchools);
+      else renderMemberDashboard(body);
     } else if (state.activeTab === 'reports') {
-      renderReportsView(body, scopeSchools);
+      renderReportsView(body);
     } else {
       renderSettingsView(body);
     }
@@ -738,6 +852,49 @@
     return { total: schools.length, green, yellow, red, absentTotal, pct, items };
   }
 
+  function computeMembersDailyRanking(dateStr) {
+    return DATA.members.map((m) => {
+      const mschools = schoolsByMember.get(m.code.toUpperCase()) || [];
+      const sum = summarizeSchools(mschools, dateStr);
+      return { member: m, sum: sum };
+    }).sort((a, b) => b.sum.pct - a.sum.pct || b.sum.green - a.sum.green || a.member.name.localeCompare(b.member.name, 'ar'));
+  }
+
+  function renderMembersRankingCard(dateStr, ownCode, isMemberView) {
+    const ranking = computeMembersDailyRanking(dateStr);
+    const rows = ranking.map((row, idx) => {
+      const m = row.member;
+      const s = row.sum;
+      const isOwn = ownCode && m.code.toUpperCase() === ownCode.toUpperCase();
+      const bc = s.pct >= 85 ? 'badge-green' : (s.pct >= 50 ? 'badge-yellow' : 'badge-red');
+      return '<tr class="' + (isOwn ? 'member-own-row' : '') + '">' +
+        '<td class="num">' + (idx + 1) + '</td>' +
+        '<td class="text-right">' + escapeHtml(m.name) + (isOwn ? ' <span class="status-badge badge-green" style="font-size:0.7rem;">أنت</span>' : '') + '</td>' +
+        '<td class="num">' + s.total + '</td>' +
+        '<td class="num" style="color:var(--green-text);font-weight:700;">' + s.green + '</td>' +
+        '<td class="num" style="color:var(--yellow-text);font-weight:700;">' + s.yellow + '</td>' +
+        '<td class="num" style="color:var(--red-text);font-weight:700;">' + s.red + '</td>' +
+        '<td><span class="status-badge ' + bc + ' num">' + s.pct + '%</span></td>' +
+        '<td><button type="button" class="btn btn-outline btn-sm btn-jump-member" data-jump-member="' + m.code + '">عرض</button></td>' +
+      '</tr>';
+    }).join('');
+
+    return '<div class="glass-card" style="margin-top:16px;">' +
+      '<details class="ranking-details" open>' +
+        '<summary>' +
+          '<span>📊 ترتيب أعضاء الفريق التنفيذي حسب الالتزام اليومي (<span class="num">' + DATA.members.length + '</span> عضوًا)</span>' +
+          '<span style="font-size:0.82rem;color:var(--text-muted);">اضغط للطي / العرض</span>' +
+        '</summary>' +
+        '<div class="table-wrap" style="margin-top:12px;">' +
+          '<table class="data-table">' +
+            '<thead><tr><th>الترتيب</th><th>عضو الفريق التنفيذي</th><th>المدارس</th><th>مكتمل</th><th>بانتظار الإغلاق</th><th>متأخر</th><th>الالتزام</th><th>استعراض</th></tr></thead>' +
+            '<tbody>' + rows + '</tbody>' +
+          '</table>' +
+        '</div>' +
+      '</details>' +
+    '</div>';
+  }
+
   function renderKpiStrip(sum) {
     return '<div class="kpi-grid">' +
       '<div class="kpi-card"><div class="kpi-val">' + sum.total + '</div><div class="kpi-lbl">إجمالي المدارس</div></div>' +
@@ -748,7 +905,7 @@
     '</div>';
   }
 
-  function renderSchoolCardHtml(item, dateStr) {
+  function renderSchoolCardHtml(item, dateStr, showMemberName) {
     const s = item.school;
     const st = item.status;
     const r = st.rec;
@@ -760,7 +917,7 @@
       '<div class="school-head">' +
         '<div>' +
           '<h3 class="school-name">' + escapeHtml(s.name) + '</h3>' +
-          '<div class="school-meta"><span class="num">' + escapeHtml(s.id) + '</span> • ' + escapeHtml(s.stage) + ' • ' + escapeHtml(s.gender) + '</div>' +
+          '<div class="school-meta"><span class="num">' + escapeHtml(s.id) + '</span> • ' + escapeHtml(s.stage) + ' • ' + escapeHtml(s.gender) + (showMemberName ? (' • ' + escapeHtml(s.member)) : '') + '</div>' +
         '</div>' +
         '<span class="status-badge ' + badgeCls + '">' + st.label + '</span>' +
       '</div>' +
@@ -782,62 +939,18 @@
     '</article>';
   }
 
-  function renderMemberDashboard(container, schools) {
-    const sum = summarizeSchools(schools, state.selectedDate);
-    const filtered = sum.items.filter((it) => {
-      if (state.statusFilter !== 'all' && it.status.color !== state.statusFilter) return false;
-      return true;
-    });
-
-    container.innerHTML =
-      renderKpiStrip(sum) +
-      '<div class="toolbar">' +
-        '<input type="date" id="datePicker" class="form-input code-ltr" style="width:auto;min-width:165px;" value="' + state.selectedDate + '">' +
-        '<div class="chip-row">' +
-          '<button type="button" class="chip ' + (state.statusFilter === 'all' ? 'active' : '') + '" data-filter="all">الكل (' + sum.total + ')</button>' +
-          '<button type="button" class="chip ' + (state.statusFilter === 'green' ? 'active' : '') + '" data-filter="green">مكتمل (' + sum.green + ')</button>' +
-          '<button type="button" class="chip ' + (state.statusFilter === 'yellow' ? 'active' : '') + '" data-filter="yellow">بانتظار الإغلاق (' + sum.yellow + ')</button>' +
-          '<button type="button" class="chip ' + (state.statusFilter === 'red' ? 'active' : '') + '" data-filter="red">متأخر / لم يبدأ (' + sum.red + ')</button>' +
-        '</div>' +
-        (state.apiUrl ? '<button type="button" id="btnRefreshNow" class="btn btn-outline btn-sm">🔄 تحديث</button>' : '') +
-      '</div>' +
-      (filtered.length
-        ? '<div class="schools-grid">' + filtered.map((it) => renderSchoolCardHtml(it, state.selectedDate)).join('') + '</div>'
-        : '<div class="glass-card" style="text-align:center;color:var(--text-muted);">لا توجد مدارس مطابقة للتصفية المختارة.</div>');
-
-    bindDashboardCommonEvents(container);
-  }
-
-  function renderSupervisorDashboard(container) {
-    const q = state.searchQuery.trim().toLowerCase();
-    const filteredSchools = DATA.schools.filter((s) => {
-      if (state.genderFilter !== 'all' && s.gender !== state.genderFilter) return false;
-      if (state.stageFilter !== 'all' && s.stage !== state.stageFilter) return false;
-      if (q) {
-        const hay = (s.name + ' ' + s.id + ' ' + s.member + ' ' + s.memberCode).toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-      if (state.statusFilter !== 'all') {
-        const st = computeSchoolStatus(s.id, state.selectedDate);
-        if (st.color !== state.statusFilter) return false;
-      }
-      return true;
-    });
-
-    const overallSum = summarizeSchools(DATA.schools, state.selectedDate);
-
-    // Group filtered schools by member
+  function renderMemberAccordionHtml(filteredSchools, dateStr, q) {
     const byMember = new Map();
     filteredSchools.forEach((s) => {
       if (!byMember.has(s.memberCode)) byMember.set(s.memberCode, []);
       byMember.get(s.memberCode).push(s);
     });
 
-    const memberCardsHtml = DATA.members
+    const cards = DATA.members
       .filter((m) => byMember.has(m.code))
       .map((m) => {
         const mschools = byMember.get(m.code);
-        const msum = summarizeSchools(mschools, state.selectedDate);
+        const msum = summarizeSchools(mschools, dateStr);
         const isOpen = state.expandedMembers.has(m.code) || !!q;
         const gW = msum.total ? (msum.green / msum.total) * 100 : 0;
         const yW = msum.total ? (msum.yellow / msum.total) * 100 : 0;
@@ -860,17 +973,180 @@
           '</button>' +
           (isOpen
             ? '<div class="member-row-body"><div class="schools-grid" style="margin-top:12px;">' +
-                msum.items.map((it) => renderSchoolCardHtml(it, state.selectedDate)).join('') +
+                msum.items.map((it) => renderSchoolCardHtml(it, dateStr, false)).join('') +
               '</div></div>'
             : '') +
         '</div>';
       }).join('');
 
+    return '<div class="member-accordion">' +
+      (cards || '<div class="glass-card" style="text-align:center;color:var(--text-muted);">لا توجد نتائج مطابقة للبحث أو التصفية.</div>') +
+    '</div>';
+  }
+
+  // ====== MEMBER DASHBOARD (Sees own schools by default + ALL 42 members / 405 schools + Ranking) ======
+  function renderMemberDashboard(container) {
+    const ownCode = state.session.memberCode.toUpperCase();
+    const ownSchools = schoolsByMember.get(ownCode) || [];
+    const q = normalizeDigits(state.searchQuery).toLowerCase();
+
+    // Determine base schools from memberFilter (unless quick search is active, which searches across all 405 schools!)
+    let baseSchools = ownSchools;
+    let isAllView = false;
+    let activeTitle = 'مدارسي';
+
+    if (q) {
+      baseSchools = DATA.schools;
+      isAllView = false;
+      activeTitle = 'نتائج البحث في جميع مدارس القطاع';
+    } else if (state.memberFilter === 'all') {
+      baseSchools = DATA.schools;
+      isAllView = true;
+      activeTitle = 'جميع الأعضاء والمدارس';
+    } else if (state.memberFilter !== 'mine') {
+      baseSchools = schoolsByMember.get(state.memberFilter.toUpperCase()) || [];
+      const mObj = memberByCode.get(state.memberFilter.toUpperCase());
+      activeTitle = mObj ? ('مدارس: ' + mObj.name) : 'مدارس العضو';
+    }
+
+    const baseSum = summarizeSchools(baseSchools, state.selectedDate);
+
+    // Filter schools by quick search, gender, stage, status
+    const filteredSchools = baseSchools.filter((s) => {
+      if (state.genderFilter !== 'all' && s.gender !== state.genderFilter) return false;
+      if (state.stageFilter !== 'all' && s.stage !== state.stageFilter) return false;
+      if (q) {
+        const hay = (s.id + ' ' + s.name + ' ' + s.member + ' ' + s.memberCode).toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      if (state.statusFilter !== 'all') {
+        const st = computeSchoolStatus(s.id, state.selectedDate);
+        if (st.color !== state.statusFilter) return false;
+      }
+      return true;
+    });
+
+    const memberOptions =
+      '<option value="mine"' + (state.memberFilter === 'mine' ? ' selected' : '') + '>مدارسي (' + ownSchools.length + ' مدرسة)</option>' +
+      '<option value="all"' + (state.memberFilter === 'all' ? ' selected' : '') + '>جميع الأعضاء (' + DATA.members.length + ' عضوًا — ' + DATA.schools.length + ' مدرسة)</option>' +
+      DATA.members.map((m) =>
+        '<option value="' + escapeHtml(m.code) + '"' + (state.memberFilter === m.code ? ' selected' : '') + '>' + escapeHtml(m.name) + ' (' + m.schoolCount + ' مدرسة)</option>'
+      ).join('');
+
+    let mainListHtml = '';
+    if (isAllView) {
+      mainListHtml = renderMemberAccordionHtml(filteredSchools, state.selectedDate, q);
+    } else {
+      const fSum = summarizeSchools(filteredSchools, state.selectedDate);
+      mainListHtml = fSum.items.length
+        ? '<div class="schools-grid">' + fSum.items.map((it) => renderSchoolCardHtml(it, state.selectedDate, !!q)).join('') + '</div>'
+        : '<div class="glass-card" style="text-align:center;color:var(--text-muted);">لا توجد مدارس مطابقة للبحث أو التصفية المختارة.</div>';
+    }
+
+    container.innerHTML =
+      renderKpiStrip(baseSum) +
+      '<div class="glass-card" style="margin-bottom:14px;padding:14px;">' +
+        '<div class="toolbar" style="margin-bottom:10px;">' +
+          '<select id="memberFilterSelect" class="form-select" style="flex:1;min-width:210px;" aria-label="تصفية حسب العضو">' +
+            memberOptions +
+          '</select>' +
+          '<input type="search" id="memberQuickSearch" class="form-input" style="flex:1;min-width:210px;" placeholder="بحث سريع برقم المدرسة أو اسمها أو اسم العضو..." value="' + escapeHtml(state.searchQuery) + '">' +
+          '<input type="date" id="datePicker" class="form-input code-ltr" style="width:auto;min-width:160px;" value="' + state.selectedDate + '">' +
+        '</div>' +
+        '<div class="toolbar" style="margin-bottom:10px;">' +
+          '<select id="genderSelect" class="form-select" style="width:auto;min-width:120px;">' +
+            '<option value="all"' + (state.genderFilter === 'all' ? ' selected' : '') + '>كل المدارس</option>' +
+            '<option value="بنين"' + (state.genderFilter === 'بنين' ? ' selected' : '') + '>بنين</option>' +
+            '<option value="بنات"' + (state.genderFilter === 'بنات' ? ' selected' : '') + '>بنات</option>' +
+            '<option value="مستقلة"' + (state.genderFilter === 'مستقلة' ? ' selected' : '') + '>مستقلة</option>' +
+          '</select>' +
+          '<select id="stageSelect" class="form-select" style="width:auto;min-width:145px;">' +
+            '<option value="all"' + (state.stageFilter === 'all' ? ' selected' : '') + '>كل المراحل</option>' +
+            '<option value="المرحلة الإبتدائية"' + (state.stageFilter === 'المرحلة الإبتدائية' ? ' selected' : '') + '>الابتدائية</option>' +
+            '<option value="المرحلة المتوسطة"' + (state.stageFilter === 'المرحلة المتوسطة' ? ' selected' : '') + '>المتوسطة</option>' +
+            '<option value="المرحلة الثانوية"' + (state.stageFilter === 'المرحلة الثانوية' ? ' selected' : '') + '>الثانوية</option>' +
+            '<option value="رياض الأطفال"' + (state.stageFilter === 'رياض الأطفال' ? ' selected' : '') + '>رياض الأطفال</option>' +
+          '</select>' +
+          '<div class="chip-row">' +
+            '<button type="button" class="chip ' + (state.statusFilter === 'all' ? 'active' : '') + '" data-filter="all">الكل (' + baseSum.total + ')</button>' +
+            '<button type="button" class="chip ' + (state.statusFilter === 'green' ? 'active' : '') + '" data-filter="green">مكتمل (' + baseSum.green + ')</button>' +
+            '<button type="button" class="chip ' + (state.statusFilter === 'yellow' ? 'active' : '') + '" data-filter="yellow">بانتظار الإغلاق (' + baseSum.yellow + ')</button>' +
+            '<button type="button" class="chip ' + (state.statusFilter === 'red' ? 'active' : '') + '" data-filter="red">متأخر / لم يبدأ (' + baseSum.red + ')</button>' +
+          '</div>' +
+          (state.apiUrl ? '<button type="button" id="btnRefreshNow" class="btn btn-outline btn-sm">🔄 تحديث</button>' : '') +
+        '</div>' +
+      '</div>' +
+      mainListHtml +
+      renderMembersRankingCard(state.selectedDate, ownCode, true);
+
+    bindDashboardCommonEvents(container);
+
+    const mf = document.getElementById('memberFilterSelect');
+    if (mf) {
+      mf.addEventListener('change', (e) => {
+        state.memberFilter = e.target.value;
+        state.searchQuery = '';
+        renderMemberDashboard(container);
+      });
+    }
+    const qs = document.getElementById('memberQuickSearch');
+    if (qs) {
+      qs.addEventListener('input', (e) => {
+        state.searchQuery = e.target.value;
+        renderMemberDashboard(container);
+        const again = document.getElementById('memberQuickSearch');
+        if (again) { again.focus(); again.setSelectionRange(again.value.length, again.value.length); }
+      });
+    }
+    const gSel = document.getElementById('genderSelect');
+    if (gSel) gSel.addEventListener('change', (e) => { state.genderFilter = e.target.value; renderMemberDashboard(container); });
+    const stSel = document.getElementById('stageSelect');
+    if (stSel) stSel.addEventListener('change', (e) => { state.stageFilter = e.target.value; renderMemberDashboard(container); });
+
+    container.querySelectorAll('[data-member-toggle]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const code = btn.dataset.memberToggle;
+        if (state.expandedMembers.has(code)) state.expandedMembers.delete(code);
+        else state.expandedMembers.add(code);
+        renderMemberDashboard(container);
+      });
+    });
+
+    container.querySelectorAll('[data-jump-member]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const code = btn.dataset.jumpMember;
+        state.memberFilter = (code.toUpperCase() === ownCode) ? 'mine' : code;
+        state.searchQuery = '';
+        renderMemberDashboard(container);
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      });
+    });
+  }
+
+  // ====== SUPERVISOR DASHBOARD ======
+  function renderSupervisorDashboard(container) {
+    const q = normalizeDigits(state.searchQuery).toLowerCase();
+    const filteredSchools = DATA.schools.filter((s) => {
+      if (state.genderFilter !== 'all' && s.gender !== state.genderFilter) return false;
+      if (state.stageFilter !== 'all' && s.stage !== state.stageFilter) return false;
+      if (q) {
+        const hay = (s.name + ' ' + s.id + ' ' + s.member + ' ' + s.memberCode).toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      if (state.statusFilter !== 'all') {
+        const st = computeSchoolStatus(s.id, state.selectedDate);
+        if (st.color !== state.statusFilter) return false;
+      }
+      return true;
+    });
+
+    const overallSum = summarizeSchools(DATA.schools, state.selectedDate);
+
     container.innerHTML =
       renderKpiStrip(overallSum) +
       '<div class="glass-card" style="margin-bottom:14px;padding:14px;">' +
         '<div class="toolbar" style="margin-bottom:10px;">' +
-          '<input type="search" id="supSearch" class="form-input" style="flex:1;min-width:210px;" placeholder="ابحث باسم العضو أو المدرسة أو الرقم الوزاري..." value="' + escapeHtml(state.searchQuery) + '">' +
+          '<input type="search" id="supSearch" class="form-input" style="flex:1;min-width:210px;" placeholder="بحث سريع برقم المدرسة أو اسمها أو اسم العضو..." value="' + escapeHtml(state.searchQuery) + '">' +
           '<input type="date" id="datePicker" class="form-input code-ltr" style="width:auto;min-width:160px;" value="' + state.selectedDate + '">' +
           '<select id="genderSelect" class="form-select" style="width:auto;min-width:120px;">' +
             '<option value="all"' + (state.genderFilter === 'all' ? ' selected' : '') + '>كل المدارس</option>' +
@@ -894,9 +1170,8 @@
           (state.apiUrl ? '<button type="button" id="btnRefreshNow" class="btn btn-outline btn-sm">🔄 تحديث</button>' : '') +
         '</div>' +
       '</div>' +
-      '<div class="member-accordion">' +
-        (memberCardsHtml || '<div class="glass-card" style="text-align:center;color:var(--text-muted);">لا توجد نتائج مطابقة للبحث.</div>') +
-      '</div>';
+      renderMemberAccordionHtml(filteredSchools, state.selectedDate, q) +
+      renderMembersRankingCard(state.selectedDate, null, false);
 
     bindDashboardCommonEvents(container);
 
@@ -922,6 +1197,17 @@
         renderSupervisorDashboard(container);
       });
     });
+
+    container.querySelectorAll('[data-jump-member]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const code = btn.dataset.jumpMember;
+        state.expandedMembers.add(code);
+        const m = memberByCode.get(code.toUpperCase());
+        state.searchQuery = m ? m.name : code;
+        renderSupervisorDashboard(container);
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      });
+    });
   }
 
   function bindDashboardCommonEvents(container) {
@@ -945,7 +1231,7 @@
     if (refBtn) refBtn.addEventListener('click', () => syncFromCloud(false));
   }
 
-  // ====== 3) REPORTS & HONOR BOARD ======
+  // ====== 3) REPORTS & HONOR BOARD (Covers ALL 42 members / 405 schools for everyone) ======
   function computePeriodStats(schools, daysCount) {
     const days = getRecentSchoolDays(daysCount);
     return schools.map((s) => {
@@ -964,13 +1250,48 @@
     }).sort((a, b) => b.score - a.score || b.fullDays - a.fullDays || a.school.name.localeCompare(b.school.name, 'ar'));
   }
 
-  function renderReportsView(container, scopeSchools) {
+  function computeMembersPeriodRanking(allStats) {
+    const map = new Map();
+    allStats.forEach((x) => {
+      const code = x.school.memberCode;
+      if (!map.has(code)) map.set(code, { code, name: x.school.member, schools: 0, scoreSum: 0, absSum: 0, closeSum: 0, maxDays: 0 });
+      const g = map.get(code);
+      g.schools++;
+      g.scoreSum += x.score;
+      g.absSum += x.absDays;
+      g.closeSum += x.closeDays;
+      g.maxDays += x.days;
+    });
+    return Array.from(map.values()).map((g) => ({
+      code: g.code,
+      name: g.name,
+      schools: g.schools,
+      avgPct: g.schools ? Math.round(g.scoreSum / g.schools) : 0,
+      absPct: g.maxDays ? Math.round((g.absSum / g.maxDays) * 100) : 0,
+      closePct: g.maxDays ? Math.round((g.closeSum / g.maxDays) * 100) : 0
+    })).sort((a, b) => b.avgPct - a.avgPct || b.schools - a.schools || a.name.localeCompare(b.name, 'ar'));
+  }
+
+  function renderReportsView(container) {
+    const isMember = state.session.role === 'member';
+    const ownCode = isMember ? state.session.memberCode.toUpperCase() : null;
+    const ownSchools = getOwnSchools();
+    const scopeSchools = (isMember && state.reportScope === 'mine') ? ownSchools : DATA.schools;
+
     const isWeekly = state.reportPeriod === 'weekly';
     const daysCount = isWeekly ? 5 : 20;
     const periodLabel = isWeekly ? 'التقرير الأسبوعي (آخر 5 أيام دراسية)' : 'التقرير الشهري (آخر 20 يومًا دراسيًا)';
     const stats = computePeriodStats(scopeSchools, daysCount);
+    const allStatsForMembers = (scopeSchools.length === DATA.schools.length) ? stats : computePeriodStats(DATA.schools, daysCount);
+    const memberRanking = computeMembersPeriodRanking(allStatsForMembers);
+
     const avgPct = stats.length ? Math.round(stats.reduce((acc, x) => acc + x.score, 0) / stats.length) : 0;
     const topHonor = stats.filter((x) => x.score > 0).slice(0, 9);
+
+    const rq = normalizeDigits(state.reportSearchQuery).toLowerCase();
+    const visibleStats = rq
+      ? stats.filter((x) => (x.school.id + ' ' + x.school.name + ' ' + x.school.member).toLowerCase().includes(rq))
+      : stats;
 
     const honorHtml = topHonor.length
       ? '<div class="honor-grid">' + topHonor.map((x, idx) =>
@@ -987,12 +1308,26 @@
         ).join('') + '</div>'
       : '<p style="text-align:center;color:#cbd5e1;margin:8px 0 0;">ستظهر المدارس المتميزة هنا فور بدء تسجيل الالتزام اليومي (أو يمكنك تحميل بيانات تجريبية من الإعدادات للمعاينة).</p>';
 
-    const rowsHtml = stats.map((x, idx) => {
+    const memberRankRows = memberRanking.map((mr, idx) => {
+      const isOwn = ownCode && mr.code.toUpperCase() === ownCode;
+      const bc = mr.avgPct >= 85 ? 'badge-green' : (mr.avgPct >= 50 ? 'badge-yellow' : 'badge-red');
+      return '<tr class="' + (isOwn ? 'member-own-row' : '') + '">' +
+        '<td class="num">' + (idx + 1) + '</td>' +
+        '<td class="text-right">' + escapeHtml(mr.name) + (isOwn ? ' <span class="status-badge badge-green" style="font-size:0.7rem;">أنت</span>' : '') + '</td>' +
+        '<td class="num">' + mr.schools + '</td>' +
+        '<td class="num">' + mr.absPct + '%</td>' +
+        '<td class="num">' + mr.closePct + '%</td>' +
+        '<td><span class="status-badge ' + bc + ' num">' + mr.avgPct + '%</span></td>' +
+      '</tr>';
+    }).join('');
+
+    const rowsHtml = visibleStats.map((x, idx) => {
       const bc = x.score >= 85 ? 'badge-green' : (x.score >= 50 ? 'badge-yellow' : 'badge-red');
       return '<tr>' +
         '<td class="num">' + (idx + 1) + '</td>' +
         '<td class="num">' + escapeHtml(x.school.id) + '</td>' +
         '<td class="text-right">' + escapeHtml(x.school.name) + '</td>' +
+        '<td class="text-right">' + escapeHtml(x.school.member) + '</td>' +
         '<td>' + escapeHtml(x.school.stage) + '</td>' +
         '<td class="num">' + x.absDays + ' / ' + x.days + '</td>' +
         '<td class="num">' + x.closeDays + ' / ' + x.days + '</td>' +
@@ -1006,6 +1341,10 @@
         '<div class="chip-row">' +
           '<button type="button" class="chip ' + (isWeekly ? 'active' : '') + '" data-period="weekly">تقرير أسبوعي (5 أيام)</button>' +
           '<button type="button" class="chip ' + (!isWeekly ? 'active' : '') + '" data-period="monthly">تقرير شهري (20 يومًا)</button>' +
+          (isMember
+            ? ('<button type="button" class="chip ' + (state.reportScope === 'all' ? 'active' : '') + '" data-rscope="all">جميع مدارس القطاع (' + DATA.schools.length + ')</button>' +
+               '<button type="button" class="chip ' + (state.reportScope === 'mine' ? 'active' : '') + '" data-rscope="mine">مدارسي فقط (' + ownSchools.length + ')</button>')
+            : '') +
         '</div>' +
         '<div style="display:flex;gap:8px;flex-wrap:wrap;">' +
           '<button type="button" id="btnPrintReport" class="btn btn-gold btn-sm">🖨️ طباعة التقرير</button>' +
@@ -1020,11 +1359,30 @@
         honorHtml +
       '</div>' +
 
+      '<!-- Members Period Ranking Table (All 42 members) -->' +
+      '<div class="glass-card" style="margin-bottom:16px;">' +
+        '<details class="ranking-details" open>' +
+          '<summary>' +
+            '<span>🏅 ترتيب أعضاء الفريق التنفيذي — ' + periodLabel + '</span>' +
+            '<span style="font-size:0.82rem;color:var(--text-muted);">اضغط للطي / العرض</span>' +
+          '</summary>' +
+          '<div class="table-wrap" style="margin-top:12px;">' +
+            '<table class="data-table">' +
+              '<thead><tr><th>الترتيب</th><th>عضو الفريق التنفيذي</th><th>عدد المدارس</th><th>نسبة التثبيت</th><th>نسبة الإغلاق</th><th>الالتزام الكلي</th></tr></thead>' +
+              '<tbody>' + memberRankRows + '</tbody>' +
+            '</table>' +
+          '</div>' +
+        '</details>' +
+      '</div>' +
+
       '<div class="glass-card">' +
-        '<h3 style="margin:0 0 12px;color:var(--navy-900);">تفاصيل نسبة الالتزام لكل مدرسة (' + periodLabel + ')</h3>' +
+        '<div class="toolbar" style="justify-content:space-between;margin-bottom:12px;">' +
+          '<h3 style="margin:0;color:var(--navy-900);">تفاصيل نسبة الالتزام لكل مدرسة (<span class="num">' + visibleStats.length + '</span>)</h3>' +
+          '<input type="search" id="reportSearch" class="form-input" style="max-width:320px;" placeholder="بحث برقم المدرسة أو اسمها أو العضو..." value="' + escapeHtml(state.reportSearchQuery) + '">' +
+        '</div>' +
         '<div class="table-wrap">' +
           '<table class="data-table">' +
-            '<thead><tr><th>م</th><th>الرقم الوزاري</th><th>اسم المدرسة</th><th>المرحلة</th><th>أيام التثبيت</th><th>أيام الإغلاق</th><th>مجموع الغائبين</th><th>نسبة الالتزام</th></tr></thead>' +
+            '<thead><tr><th>م</th><th>الرقم الوزاري</th><th>اسم المدرسة</th><th>عضو الفريق</th><th>المرحلة</th><th>أيام التثبيت</th><th>أيام الإغلاق</th><th>مجموع الغائبين</th><th>نسبة الالتزام</th></tr></thead>' +
             '<tbody>' + rowsHtml + '</tbody>' +
           '</table>' +
         '</div>' +
@@ -1033,22 +1391,38 @@
     container.querySelectorAll('[data-period]').forEach((btn) => {
       btn.addEventListener('click', () => {
         state.reportPeriod = btn.dataset.period;
-        renderReportsView(container, scopeSchools);
+        renderReportsView(container);
       });
     });
 
+    container.querySelectorAll('[data-rscope]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.reportScope = btn.dataset.rscope;
+        renderReportsView(container);
+      });
+    });
+
+    const rs = document.getElementById('reportSearch');
+    if (rs) {
+      rs.addEventListener('input', (e) => {
+        state.reportSearchQuery = e.target.value;
+        renderReportsView(container);
+        const again = document.getElementById('reportSearch');
+        if (again) { again.focus(); again.setSelectionRange(again.value.length, again.value.length); }
+      });
+    }
+
     document.getElementById('btnPrintReport').addEventListener('click', () => {
-      buildPrintReport(stats, periodLabel, avgPct);
+      buildPrintReport(visibleStats, periodLabel, avgPct);
       window.print();
     });
 
-    document.getElementById('btnExportCsv').addEventListener('click', () => exportStatsCsv(stats, periodLabel));
+    document.getElementById('btnExportCsv').addEventListener('click', () => exportStatsCsv(visibleStats, periodLabel));
   }
 
   function buildPrintReport(stats, periodLabel, avgPct) {
     const today = getRiyadhDateStr();
     const highCount = stats.filter((x) => x.score >= 85).length;
-    const midCount = stats.filter((x) => x.score >= 50 && x.score < 85).length;
     const lowCount = stats.filter((x) => x.score < 50).length;
 
     const rows = stats.map((x, i) =>
@@ -1056,7 +1430,7 @@
         '<td class="num">' + (i + 1) + '</td>' +
         '<td class="num">' + escapeHtml(x.school.id) + '</td>' +
         '<td class="text-right">' + escapeHtml(x.school.name) + '</td>' +
-        '<td>' + escapeHtml(x.school.stage) + '</td>' +
+        '<td class="text-right">' + escapeHtml(x.school.member) + '</td>' +
         '<td class="num">' + x.absDays + '/' + x.days + '</td>' +
         '<td class="num">' + x.closeDays + '/' + x.days + '</td>' +
         '<td class="num">' + x.totalAbsent + '</td>' +
@@ -1079,7 +1453,7 @@
         '<div class="print-kpi"><span>تحتاج متابعة (&lt;50%)</span><strong>' + lowCount + '</strong></div>' +
       '</div>' +
       '<table class="print-table">' +
-        '<thead><tr><th>م</th><th>الرقم الوزاري</th><th>اسم المدرسة</th><th>المرحلة</th><th>التثبيت</th><th>الإغلاق</th><th>الغائبون</th><th>الالتزام</th></tr></thead>' +
+        '<thead><tr><th>م</th><th>الرقم الوزاري</th><th>اسم المدرسة</th><th>عضو الفريق</th><th>التثبيت</th><th>الإغلاق</th><th>الغائبون</th><th>الالتزام</th></tr></thead>' +
         '<tbody>' + rows + '</tbody>' +
       '</table>' +
       '<div class="print-footer">' +
@@ -1088,7 +1462,7 @@
       '</div>';
   }
 
-  function exportStatsCsv(stats, periodLabel) {
+  function exportStatsCsv(stats) {
     const header = ['م', 'الرقم الوزاري', 'اسم المدرسة', 'عضو الفريق', 'المرحلة', 'الجنس', 'أيام التثبيت', 'أيام الإغلاق', 'مجموع الغائبين', 'نسبة الالتزام'];
     const lines = [header.join(',')];
     stats.forEach((x, idx) => {
@@ -1126,7 +1500,6 @@
 
     container.innerHTML =
       '<div class="principal-grid">' +
-        '<!-- Deadlines Settings -->' +
         '<div class="glass-card">' +
           '<h3 style="margin:0 0 12px;color:var(--navy-900);">⏰ مواعيد التثبيت والإغلاق اليومي</h3>' +
           '<p style="margin:0 0 14px;font-size:0.88rem;color:var(--text-muted);">تتحول بطاقة المدرسة تلقائيًا إلى اللون الأحمر عند تجاوز الموعد المحدد دون إتمام الإجراء.</p>' +
@@ -1139,12 +1512,11 @@
             '<input id="setCloseTime" class="form-input code-ltr" type="time" value="' + escapeHtml(state.settings.closeDeadline) + '">' +
           '</div>' +
           (isSup
-            ? '<div class="form-group"><label class="form-label" for="setSupCode">رمز دخول مشرف القطاع (الرئيس)</label><input id="setSupCode" class="form-input code-ltr" type="text" value="' + escapeHtml(state.settings.supervisorCode) + '"></div>'
+            ? '<div class="form-group"><label class="form-label" for="setSupCode">تغيير رمز مشرف القطاع (اختياري)</label><input id="setSupCode" class="form-input code-ltr" type="password" autocomplete="new-password" placeholder="اتركه فارغًا للإبقاء على الرمز الحالي" value=""></div>'
             : '') +
           '<button type="button" id="btnSaveDeadlines" class="btn btn-primary btn-block">💾 حفظ المواعيد والإعدادات</button>' +
         '</div>' +
 
-        '<!-- Google Sheets Cloud Link -->' +
         '<div class="glass-card">' +
           '<h3 style="margin:0 0 12px;color:var(--navy-900);">☁️ الربط السحابي عبر Google Sheets</h3>' +
           '<p style="margin:0 0 12px;font-size:0.88rem;color:var(--text-muted);">لتمكين مشاركة البيانات لحظيًا بين جميع المدارس والأعضاء ومشرف القطاع، الصق رابط تطبيق الويب الخاص بـ Google Apps Script هنا.</p>' +
@@ -1171,10 +1543,9 @@
         '</div>' +
       '</div>' +
 
-      '<!-- Demo & Maintenance Tools -->' +
       '<div class="glass-card" style="margin-top:16px;">' +
         '<h3 style="margin:0 0 10px;color:var(--navy-900);">🧪 أدوات المعاينة والبيانات المحلية</h3>' +
-        '<p style="margin:0 0 12px;font-size:0.88rem;color:var(--text-muted);">يمكنك تحميل بيانات تجريبية سريعة لمعاينة البطاقات الملونة ولوحة الشرف والتقرير الأسبوعي، ثم مسحها قبل الإطلاق الفعلي.</p>' +
+        '<p style="margin:0 0 12px;font-size:0.88rem;color:var(--text-muted);">يمكنك تحميل بيانات تجريبية سريعة لمعاينة البطاقات الملونة وترتيب الأعضاء ولوحة الشرف، ثم مسحها قبل الإطلاق الفعلي.</p>' +
         '<div style="display:flex;flex-wrap:wrap;gap:10px;">' +
           '<button type="button" id="btnLoadDemo" class="btn btn-outline btn-sm">✨ تحميل بيانات تجريبية للمعاينة</button>' +
           '<button type="button" id="btnClearDemo" class="btn btn-outline btn-sm" style="color:var(--red-text);border-color:var(--red-border);">🗑️ مسح البيانات المحلية</button>' +
@@ -1191,7 +1562,14 @@
       saveState();
       renderWorkspaceView();
       showToast('تم حفظ المواعيد والإعدادات بنجاح');
-      await postToCloud({ action: 'saveSettings', settings: state.settings });
+      await postToCloud({
+        action: 'saveSettings',
+        settings: {
+          absenceDeadline: "'" + state.settings.absenceDeadline,
+          closeDeadline: "'" + state.settings.closeDeadline,
+          supervisorCode: state.settings.supervisorCode
+        }
+      });
     });
 
     document.getElementById('btnSaveApi').addEventListener('click', async () => {
@@ -1243,23 +1621,20 @@
 
   function loadDemoData() {
     const days = getRecentSchoolDays(5);
-    const scope = getScopeSchools();
     days.forEach((d, dIdx) => {
       if (!state.records[d]) state.records[d] = {};
-      scope.forEach((s, idx) => {
-        const mod = (idx + dIdx) % 6;
+      DATA.schools.forEach((s, idx) => {
+        const seed = (idx * 7 + dIdx * 3) % 10;
         if (dIdx === 0) {
-          // Today: mix of green, yellow, red
-          if (mod <= 2) {
+          if (seed <= 4) {
             state.records[d][s.id] = { absenceDone: true, absentCount: (idx % 5) + 1, absenceTime: '07:45', closeDone: true, closeTime: '12:40', notes: '' };
-          } else if (mod <= 4) {
+          } else if (seed <= 7) {
             state.records[d][s.id] = { absenceDone: true, absentCount: (idx % 4), absenceTime: '07:55', closeDone: false, closeTime: '', notes: '' };
           } else {
             delete state.records[d][s.id];
           }
         } else {
-          // Past school days
-          if (mod <= 4) {
+          if (seed <= 7) {
             state.records[d][s.id] = { absenceDone: true, absentCount: (idx % 6), absenceTime: '07:48', closeDone: true, closeTime: '12:50', notes: '' };
           } else {
             state.records[d][s.id] = { absenceDone: true, absentCount: 2, absenceTime: '08:12', closeDone: false, closeTime: '', notes: 'تحديث نظام نور' };
@@ -1292,7 +1667,6 @@
     const dismissed = localStorage.getItem(STORAGE_KEYS.installDismissed) === '1';
     if (isStandalone || dismissed) return;
 
-    // Android / Desktop Chrome prompt
     window.addEventListener('beforeinstallprompt', (e) => {
       e.preventDefault();
       state.deferredInstallPrompt = e;
@@ -1309,7 +1683,6 @@
       banner.classList.add('hidden');
     });
 
-    // iOS Safari hint
     const ua = window.navigator.userAgent || '';
     const isIOS = /iPhone|iPad|iPod/i.test(ua);
     const isSafari = /Safari/i.test(ua) && !/CriOS|FxiOS|EdgiOS/i.test(ua);

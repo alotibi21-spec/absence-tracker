@@ -1078,3 +1078,101 @@ table.data-table tbody tr:nth-child(even) { background: #f8fafc; }
   .sync-pill { padding: 4px 8px; font-size: 0.7rem; }
   .btn-header { min-height: 36px; padding: 0 10px; font-size: 0.78rem; }
 }
+
+/* ====== INSTANT SCHOOL SEARCH SUGGESTIONS ====== */
+.search-wrap {
+  position: relative;
+}
+
+.suggestions-box {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  left: 0;
+  z-index: 80;
+  background: #fff;
+  border: 1.5px solid var(--gold-500);
+  border-radius: var(--radius-md);
+  box-shadow: 0 14px 32px rgba(7, 20, 38, 0.22);
+  max-height: 290px;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.suggestion-item {
+  width: 100%;
+  min-height: 54px;
+  padding: 10px 14px;
+  border: none;
+  border-bottom: 1px solid #e2e8f0;
+  background: #fff;
+  text-align: right;
+  font-family: inherit;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  touch-action: manipulation;
+  transition: background 0.14s ease;
+}
+
+.suggestion-item:last-child { border-bottom: none; }
+.suggestion-item:hover, .suggestion-item:active { background: #eff6ff; }
+
+.suggestion-name {
+  font-weight: 700;
+  color: var(--navy-900);
+  font-size: 0.94rem;
+  line-height: 1.35;
+}
+
+.suggestion-meta {
+  font-size: 0.78rem;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+
+.suggestion-id {
+  background: linear-gradient(to left, var(--navy-900), var(--navy-700));
+  color: var(--gold-400);
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-family: var(--font-num);
+  font-weight: 700;
+  font-size: 0.84rem;
+  direction: ltr;
+  flex-shrink: 0;
+}
+
+.quick-resume-card {
+  background: linear-gradient(to left, #ecfdf5, #f0f9ff);
+  border: 1.5px solid var(--green-border);
+  border-radius: var(--radius-md);
+  padding: 12px 14px;
+  margin-bottom: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.member-own-row {
+  background: rgba(212, 175, 55, 0.18) !important;
+  font-weight: 700;
+}
+
+.ranking-details summary {
+  cursor: pointer;
+  font-weight: 700;
+  font-size: 1.04rem;
+  color: var(--navy-900);
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 0;
+}
+.ranking-details summary::-webkit-details-marker { display: none; }
